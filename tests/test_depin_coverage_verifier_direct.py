@@ -264,7 +264,7 @@ def test_telemetry_fetch_failure_fail_closed(direct_vm, direct_deploy, direct_al
     contract.register_depin_node_payable("node-fail", "HW-FAIL", "US", 9500, "https://telemetry.depin.io/fail")
 
     # Warp past epoch end
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
 
     # Mock web failure / 500 error
     direct_vm.mock_web(r".*telemetry\.depin\.io/fail.*", {"status": 500, "body": "Internal Server Error"})
@@ -289,7 +289,7 @@ def test_telemetry_short_payload_fail_closed(direct_vm, direct_deploy, direct_al
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-short", "HW-SHORT", "US", 9500, "https://telemetry.depin.io/short")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     # Payload < 32 chars
     direct_vm.mock_web(r".*telemetry\.depin\.io/short.*", {"status": 200, "body": '{"ok":true}'})
 
@@ -309,7 +309,7 @@ def test_telemetry_malformed_json_fail_closed(direct_vm, direct_deploy, direct_a
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-mal", "HW-MAL", "US", 9500, "https://telemetry.depin.io/mal")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     direct_vm.mock_web(r".*telemetry\.depin\.io/mal.*", {"status": 200, "body": "This is non JSON data but long enough to be over 32 chars"})
 
     res = contract.verify_node_telemetry_epoch("node-mal", 1)
@@ -326,7 +326,7 @@ def test_telemetry_empty_body_fail_closed(direct_vm, direct_deploy, direct_alice
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-empty", "HW-EMPTY", "US", 9500, "https://telemetry.depin.io/empty")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     direct_vm.mock_web(r".*telemetry\.depin\.io/empty.*", {"status": 200, "body": ""})
 
     res = contract.verify_node_telemetry_epoch("node-empty", 1)
@@ -343,7 +343,7 @@ def test_telemetry_html_error_page_fail_closed(direct_vm, direct_deploy, direct_
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-html", "HW-HTML", "US", 9500, "https://telemetry.depin.io/html")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     html_page = "<html><body><h1>502 Bad Gateway</h1><p>Cloudflare reverse proxy timeout</p></body></html>"
     direct_vm.mock_web(r".*telemetry\.depin\.io/html.*", {"status": 502, "body": html_page})
 
@@ -361,7 +361,7 @@ def test_telemetry_fail_closed_preserves_bond(direct_vm, direct_deploy, direct_a
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-pres", "HW-PRES", "US", 9500, "https://telemetry.depin.io/pres")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     direct_vm.mock_web(r".*telemetry\.depin\.io/pres.*", {"status": 504, "body": "Gateway Timeout"})
 
     contract.verify_node_telemetry_epoch("node-pres", 1)
@@ -382,12 +382,13 @@ def test_coverage_optimal_relay_bonus(direct_vm, direct_deploy, direct_alice, di
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-opt", "HW-OPT", "US", 9500, "https://telemetry.depin.io/opt")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     telemetry = json.dumps({
         "node_hardware_id": "HW-OPT",
         "region_code": "US",
         "uptime_bps": 9850,
         "heartbeats": 1440,
+        "timestamp": 1795170600,
     })
     direct_vm.mock_web(r".*telemetry\.depin\.io/opt.*", {"status": 200, "body": telemetry})
 
@@ -411,12 +412,13 @@ def test_coverage_standard_uptime_pass(direct_vm, direct_deploy, direct_alice, d
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-std", "HW-STD", "US", 9000, "https://telemetry.depin.io/std")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     telemetry = json.dumps({
         "node_hardware_id": "HW-STD",
         "region_code": "US",
         "uptime_bps": 9200,
         "heartbeats": 1350,
+        "timestamp": 1795170600,
     })
     direct_vm.mock_web(r".*telemetry\.depin\.io/std.*", {"status": 200, "body": telemetry})
 
@@ -439,12 +441,13 @@ def test_coverage_degraded_throttle_penalty(direct_vm, direct_deploy, direct_ali
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-deg", "HW-DEG", "US", 9000, "https://telemetry.depin.io/deg")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     telemetry = json.dumps({
         "node_hardware_id": "HW-DEG",
         "region_code": "US",
         "uptime_bps": 6000,
         "heartbeats": 900,
+        "timestamp": 1795170600,
     })
     direct_vm.mock_web(r".*telemetry\.depin\.io/deg.*", {"status": 200, "body": telemetry})
 
@@ -467,12 +470,13 @@ def test_coverage_offline_spoof_slash(direct_vm, direct_deploy, direct_alice, di
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-slash", "HW-SLASH", "US", 9000, "https://telemetry.depin.io/slash")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     telemetry = json.dumps({
         "node_hardware_id": "HW-SLASH",
         "region_code": "US",
         "uptime_bps": 2000,  # < half of 9000
         "heartbeats": 300,
+        "timestamp": 1795170600,
     })
     direct_vm.mock_web(r".*telemetry\.depin\.io/slash.*", {"status": 200, "body": telemetry})
 
@@ -500,12 +504,13 @@ def test_hardware_id_mismatch_spoof_slashed(direct_vm, direct_deploy, direct_ali
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-spoof-hw", "HW-REAL", "US", 9000, "https://telemetry.depin.io/spoof-hw")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     # Different hardware id returned by endpoint
     telemetry = json.dumps({
         "node_hardware_id": "HW-ATTACKER-FAKE",
         "region_code": "US",
         "uptime_bps": 10000,
+        "timestamp": 1795170600,
     })
     direct_vm.mock_web(r".*telemetry\.depin\.io/spoof-hw.*", {"status": 200, "body": telemetry})
 
@@ -526,12 +531,13 @@ def test_region_code_mismatch_spoof_slashed(direct_vm, direct_deploy, direct_ali
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-spoof-reg", "HW-REG", "US-WEST", 9000, "https://telemetry.depin.io/spoof-reg")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     # Different region code returned
     telemetry = json.dumps({
         "node_hardware_id": "HW-REG",
         "region_code": "RU-SPOOF",
         "uptime_bps": 10000,
+        "timestamp": 1795170600,
     })
     direct_vm.mock_web(r".*telemetry\.depin\.io/spoof-reg.*", {"status": 200, "body": telemetry})
 
@@ -561,8 +567,8 @@ def test_zero_slash_when_observed_equals_target(direct_vm, direct_deploy, direct
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-eq", "HW-EQ", "US", 9000, "https://telemetry.depin.io/eq")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-EQ", "region_code": "US", "uptime_bps": 9000})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-EQ", "region_code": "US", "uptime_bps": 9000, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/eq.*", {"status": 200, "body": telemetry})
 
     res = contract.verify_node_telemetry_epoch("node-eq", 1)
@@ -579,8 +585,8 @@ def test_zero_slash_when_observed_exceeds_target(direct_vm, direct_deploy, direc
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-exc", "HW-EXC", "US", 8500, "https://telemetry.depin.io/exc")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-EXC", "region_code": "US", "uptime_bps": 9600})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-EXC", "region_code": "US", "uptime_bps": 9600, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/exc.*", {"status": 200, "body": telemetry})
 
     res = contract.verify_node_telemetry_epoch("node-exc", 1)
@@ -597,8 +603,8 @@ def test_zero_slash_at_minimum_grid_step(direct_vm, direct_deploy, direct_alice,
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-min", "HW-MIN", "US", 250, "https://telemetry.depin.io/min")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-MIN", "region_code": "US", "uptime_bps": 250})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-MIN", "region_code": "US", "uptime_bps": 250, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/min.*", {"status": 200, "body": telemetry})
 
     res = contract.verify_node_telemetry_epoch("node-min", 1)
@@ -614,8 +620,8 @@ def test_zero_slash_at_100_percent_uptime(direct_vm, direct_deploy, direct_alice
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-100", "HW-100", "US", 10000, "https://telemetry.depin.io/100")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-100", "region_code": "US", "uptime_bps": 10000})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-100", "region_code": "US", "uptime_bps": 10000, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/100.*", {"status": 200, "body": telemetry})
 
     res = contract.verify_node_telemetry_epoch("node-100", 1)
@@ -628,7 +634,7 @@ def test_verify_nonexistent_node_reverts(direct_vm, direct_deploy, direct_alice,
     direct_vm.value = 10000
     contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
+    direct_vm.warp("2026-11-20T11:05:00Z")
     with pytest.raises(Exception, match="Node not found"):
         contract.verify_node_telemetry_epoch("ghost-node", 1)
 
@@ -665,8 +671,8 @@ def test_verify_epoch_window_closed_succeeds(direct_vm, direct_deploy, direct_al
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-close", "HW-CLOSE", "US", 9500, "https://telemetry.depin.io/close")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-CLOSE", "region_code": "US", "uptime_bps": 9500})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-CLOSE", "region_code": "US", "uptime_bps": 9500, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/close.*", {"status": 200, "body": telemetry})
 
     res = contract.verify_node_telemetry_epoch("node-close", 1)
@@ -682,8 +688,8 @@ def test_verify_node_already_verified_reverts(direct_vm, direct_deploy, direct_a
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-dup-ver", "HW-DUP", "US", 9500, "https://telemetry.depin.io/dup")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-DUP", "region_code": "US", "uptime_bps": 9500})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-DUP", "region_code": "US", "uptime_bps": 9500, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/dup.*", {"status": 200, "body": telemetry})
 
     contract.verify_node_telemetry_epoch("node-dup-ver", 1)
@@ -696,7 +702,7 @@ def test_claim_expired_epoch_before_expiry_reverts(direct_vm, direct_deploy, dir
     direct_vm.value = 10000
     contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
 
-    with pytest.raises(Exception, match="Epoch has not expired yet"):
+    with pytest.raises(Exception, match="Verification period still active"):
         contract.claim_expired_epoch_refund(1)
 
 def test_claim_expired_epoch_unauthorized_reverts(direct_vm, direct_deploy, direct_alice, direct_bob):
@@ -742,10 +748,9 @@ def test_claim_expired_epoch_already_settled_empty(direct_vm, direct_deploy, dir
     direct_vm.warp("2026-11-20T14:00:00Z")
     contract.claim_expired_epoch_refund(1)
 
-    # Second claim
-    res2 = contract.claim_expired_epoch_refund(1)
-    assert res2["success"] is False
-    assert res2["reason"] == "Reward pool empty"
+    # Second claim strictly reverts
+    with pytest.raises(Exception, match="already finalized or refunded"):
+        contract.claim_expired_epoch_refund(1)
 
 def test_withdraw_zero_balance_noop(direct_vm, direct_deploy, direct_alice):
     contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
@@ -808,8 +813,8 @@ def test_accounting_invariant_all_flows(direct_vm, direct_deploy, direct_alice, 
     assert acct["invariant_holds"] is True
 
     # 3. Telemetry verified with optimal bonus
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-ALL", "region_code": "US", "uptime_bps": 9850})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-ALL", "region_code": "US", "uptime_bps": 9850, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/all.*", {"status": 200, "body": telemetry})
     contract.verify_node_telemetry_epoch("node-all", 1)
     acct = contract.get_contract_accounting()
@@ -821,7 +826,8 @@ def test_accounting_invariant_all_flows(direct_vm, direct_deploy, direct_alice, 
     acct = contract.get_contract_accounting()
     assert acct["invariant_holds"] is True
 
-    # 5. Bob claims remaining expired epoch funds
+    # 5. Bob claims remaining expired epoch funds after verification deadline
+    direct_vm.warp("2026-11-20T14:00:00Z")
     direct_vm.sender = direct_bob
     contract.claim_expired_epoch_refund(1)
     acct = contract.get_contract_accounting()
@@ -841,11 +847,686 @@ def test_zero_wei_stranded_residue(direct_vm, direct_deploy, direct_alice, direc
     direct_vm.value = MIN_BOND
     contract.register_depin_node_payable("node-res", "HW-RES", "US", 9000, "https://telemetry.depin.io/res")
 
-    direct_vm.warp("2026-11-20T14:00:00Z")
-    telemetry = json.dumps({"node_hardware_id": "HW-RES", "region_code": "US", "uptime_bps": 2000})
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({"node_hardware_id": "HW-RES", "region_code": "US", "uptime_bps": 2000, "timestamp": 1795170600})
     direct_vm.mock_web(r".*telemetry\.depin\.io/res.*", {"status": 200, "body": telemetry})
     contract.verify_node_telemetry_epoch("node-res", 1)
 
     acct = contract.get_contract_accounting()
     assert acct["residue_wei"] == 0
     assert acct["invariant_holds"] is True
+
+
+
+# =============================================================================
+# REGRESSION SUITE: OPERATOR EXIT, LATE-NODE REJECTION, TELEMETRY EPOCH BINDING,
+# AND VERIFICATION / REFUND BOUNDARY + POST-TERMINAL SLASH PROHIBITION
+# =============================================================================
+
+def test_exit_non_operator_reverts(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-exit-auth", "HW-EA", "US", 9500, "https://telemetry.depin.io/ea")
+
+    direct_vm.sender = direct_bob
+    with pytest.raises(Exception, match="Only node operator can exit"):
+        contract.deregister_depin_node("node-exit-auth")
+
+
+def test_exit_nonexistent_node_reverts(direct_vm, direct_deploy, direct_alice):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_alice
+    with pytest.raises(Exception, match="Node not found"):
+        contract.deregister_depin_node("does-not-exist")
+
+
+def test_exit_never_enrolled_node_recovers_full_bond_and_withdraws(direct_vm, direct_deploy, direct_alice):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-exit-free", "HW-EF", "US", 9500, "https://telemetry.depin.io/ef")
+
+    res = contract.deregister_depin_node("node-exit-free")
+    assert res["success"] is True
+    assert res["released_bond_wei"] == MIN_BOND
+
+    node = contract.get_node("node-exit-free")
+    assert node["status"] == "EXITED"
+    assert node["active"] is False
+    assert node["staked_bond_wei"] == 0
+
+    assert contract.get_refundable_balance(direct_alice) == MIN_BOND
+    w = contract.withdraw_refundable_balance()
+    assert w["success"] is True
+    assert w["amount"] == MIN_BOND
+
+    acct = contract.get_contract_accounting()
+    assert acct["active_node_bonds"] == 0
+    assert acct["native_custody_balance"] == 0
+    assert acct["residue_wei"] == 0
+
+
+def test_exit_second_time_reverts_exact_once(direct_vm, direct_deploy, direct_alice):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-exit-once", "HW-EO", "US", 9500, "https://telemetry.depin.io/eo")
+
+    contract.deregister_depin_node("node-exit-once")
+    with pytest.raises(Exception, match="Node already exited"):
+        contract.deregister_depin_node("node-exit-once")
+
+
+def test_exit_blocked_while_enrolled_in_open_unsettled_epoch(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-locked", "HW-LK", "US", 9500, "https://telemetry.depin.io/lk")
+    contract.enroll_node_in_epoch("node-locked", 1)
+
+    with pytest.raises(Exception, match="Active epoch obligation unsettled"):
+        contract.deregister_depin_node("node-locked")
+
+
+def test_exit_after_settlement_with_partial_slash_recovers_remaining_bond(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-slashed-exit", "HW-SE", "US", 9000, "https://telemetry.depin.io/se")
+    contract.enroll_node_in_epoch("node-slashed-exit", 1)
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-SE",
+        "region_code": "US",
+        "uptime_bps": 2000,
+        "timestamp": 1795170600,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/se.*", {"status": 200, "body": telemetry})
+    ver = contract.verify_node_telemetry_epoch("node-slashed-exit", 1)
+    assert ver["slash_applied_wei"] == 200
+
+    # Operator exits and recovers exact remaining 800 wei
+    direct_vm.sender = direct_alice
+    ex = contract.deregister_depin_node("node-slashed-exit")
+    assert ex["released_bond_wei"] == 800
+    assert contract.get_refundable_balance(direct_alice) == 800
+
+    w = contract.withdraw_refundable_balance()
+    assert w["success"] is True
+    assert w["amount"] == 800
+
+    # Second exit reverts
+    with pytest.raises(Exception, match="Node already exited"):
+        contract.deregister_depin_node("node-slashed-exit")
+
+    acct = contract.get_contract_accounting()
+    assert acct["active_node_bonds"] == 0
+    assert acct["residue_wei"] == 0
+    assert acct["invariant_holds"] is True
+
+
+def test_exit_accumulates_with_prior_rewards_never_overwrites(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-acc", "HW-ACC", "US", 9500, "https://telemetry.depin.io/acc")
+    contract.enroll_node_in_epoch("node-acc", 1)
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-ACC",
+        "region_code": "US",
+        "uptime_bps": 9850,
+        "timestamp": 1795170600,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/acc.*", {"status": 200, "body": telemetry})
+    contract.verify_node_telemetry_epoch("node-acc", 1)
+    assert contract.get_refundable_balance(direct_alice) == 5000
+
+    direct_vm.sender = direct_alice
+    contract.deregister_depin_node("node-acc")
+    assert contract.get_refundable_balance(direct_alice) == 5000 + MIN_BOND
+
+
+def test_exit_after_epoch_refunded_recovers_100_percent_bond(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-ref-exit", "HW-RE", "US", 9500, "https://telemetry.depin.io/re")
+    contract.enroll_node_in_epoch("node-ref-exit", 1)
+
+    # Warp past verification deadline so sponsor refunds epoch
+    direct_vm.warp("2026-11-20T11:15:00Z")
+    direct_vm.sender = direct_bob
+    ref = contract.claim_expired_epoch_refund(1)
+    assert ref["status"] == "REFUNDED"
+
+    # Operator exits and recovers 100% bond
+    direct_vm.sender = direct_alice
+    ex = contract.deregister_depin_node("node-ref-exit")
+    assert ex["released_bond_wei"] == MIN_BOND
+    assert contract.get_refundable_balance(direct_alice) == MIN_BOND
+
+    acct = contract.get_contract_accounting()
+    assert acct["residue_wei"] == 0
+    assert acct["invariant_holds"] is True
+
+
+def test_exit_after_epoch_finalized_recovers_remaining_bond(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-fin-exit", "HW-FE", "US", 9500, "https://telemetry.depin.io/fe")
+    contract.enroll_node_in_epoch("node-fin-exit", 1)
+
+    direct_vm.warp("2026-11-20T11:15:00Z")
+    fin = contract.finalize_epoch(1)
+    assert fin["status"] == "FINALIZED"
+
+    direct_vm.sender = direct_alice
+    ex = contract.deregister_depin_node("node-fin-exit")
+    assert ex["released_bond_wei"] == MIN_BOND
+
+
+def test_late_node_registered_after_epoch_end_rejected_from_enroll_and_verify(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    # Warp past epoch end_time_ts (11:00:00Z) into verification window (11:02:00Z)
+    direct_vm.warp("2026-11-20T11:02:00Z")
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-late", "HW-LATE", "US", 9500, "https://telemetry.depin.io/late")
+
+    with pytest.raises(Exception, match="NODE_REGISTERED_AFTER_EPOCH_WINDOW"):
+        contract.enroll_node_in_epoch("node-late", 1)
+
+    with pytest.raises(Exception, match="NODE_REGISTERED_AFTER_EPOCH_WINDOW"):
+        contract.verify_node_telemetry_epoch("node-late", 1)
+
+
+def test_enroll_after_epoch_end_rejected_even_for_early_node(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-early-late-enroll", "HW-EL", "US", 9500, "https://telemetry.depin.io/el")
+
+    direct_vm.warp("2026-11-20T11:02:00Z")
+    with pytest.raises(Exception, match="NODE_REGISTERED_AFTER_EPOCH_WINDOW"):
+        contract.enroll_node_in_epoch("node-early-late-enroll", 1)
+
+
+def test_telemetry_stale_before_epoch_start_fails_closed(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-stale", "HW-STALE", "US", 9500, "https://telemetry.depin.io/stale")
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    stale_ts = ep["start_time_ts"] - 1
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-STALE",
+        "region_code": "US",
+        "uptime_bps": 10000,
+        "timestamp": stale_ts,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/stale.*", {"status": 200, "body": telemetry})
+
+    res = contract.verify_node_telemetry_epoch("node-stale", 1)
+    assert res["telemetry_verified"] is False
+    assert res["telemetry_in_epoch_window"] is False
+    assert res["coverage_band"] == "STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED"
+    assert res["observed_uptime_bps"] == 0
+    assert res["reward_awarded_wei"] == 0
+    assert res["slash_applied_wei"] == 0
+    assert contract.get_node("node-stale")["staked_bond_wei"] == MIN_BOND
+
+
+def test_telemetry_after_epoch_end_out_of_window_fails_closed(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-oow", "HW-OOW", "US", 9500, "https://telemetry.depin.io/oow")
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    after_ts = ep["end_time_ts"] + 10
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-OOW",
+        "region_code": "US",
+        "uptime_bps": 10000,
+        "timestamp": after_ts,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/oow.*", {"status": 200, "body": telemetry})
+
+    res = contract.verify_node_telemetry_epoch("node-oow", 1)
+    assert res["telemetry_verified"] is False
+    assert res["telemetry_in_epoch_window"] is False
+    assert res["coverage_band"] == "STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED"
+    assert res["reward_awarded_wei"] == 0
+    assert res["slash_applied_wei"] == 0
+
+
+def test_telemetry_missing_timestamp_fails_closed(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-nots", "HW-NOTS", "US", 9500, "https://telemetry.depin.io/nots")
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-NOTS",
+        "region_code": "US",
+        "uptime_bps": 10000,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/nots.*", {"status": 200, "body": telemetry})
+
+    res = contract.verify_node_telemetry_epoch("node-nots", 1)
+    assert res["telemetry_verified"] is False
+    assert res["telemetry_in_epoch_window"] is False
+    assert res["coverage_band"] == "STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED"
+    assert res["reward_awarded_wei"] == 0
+    assert res["slash_applied_wei"] == 0
+
+
+def test_telemetry_boolean_timestamp_fails_closed(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-boolts", "HW-BT", "US", 9500, "https://telemetry.depin.io/bt")
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-BT",
+        "region_code": "US",
+        "uptime_bps": 10000,
+        "timestamp": True,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/bt.*", {"status": 200, "body": telemetry})
+
+    res = contract.verify_node_telemetry_epoch("node-boolts", 1)
+    assert res["telemetry_verified"] is False
+    assert res["coverage_band"] == "STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED"
+    assert res["slash_applied_wei"] == 0
+
+
+def test_telemetry_in_epoch_window_boundaries_succeed(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-inwin", "HW-IW", "US", 9500, "https://telemetry.depin.io/iw")
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-IW",
+        "region_code": "US",
+        "uptime_bps": 9800,
+        "telemetry_timestamp_epoch": ep["end_time_ts"],
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/iw.*", {"status": 200, "body": telemetry})
+
+    res = contract.verify_node_telemetry_epoch("node-inwin", 1)
+    assert res["telemetry_verified"] is True
+    assert res["telemetry_in_epoch_window"] is True
+    assert res["observed_uptime_bps"] == 9750
+    assert res["reward_awarded_wei"] == 5000
+
+
+def test_verification_vs_refund_boundary_strict_separation(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+    assert ep["verification_deadline_ts"] == ep["end_time_ts"] + 600
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-bnd", "HW-BND", "US", 9500, "https://telemetry.depin.io/bnd")
+
+    # During verification window [11:00:00Z, 11:10:00Z]: refund reverts, verify succeeds
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    direct_vm.sender = direct_bob
+    with pytest.raises(Exception, match="Verification period still active"):
+        contract.claim_expired_epoch_refund(1)
+
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-BND",
+        "region_code": "US",
+        "uptime_bps": 9600,
+        "timestamp": ep["start_time_ts"] + 100,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/bnd.*", {"status": 200, "body": telemetry})
+    ver = contract.verify_node_telemetry_epoch("node-bnd", 1)
+    assert ver["telemetry_verified"] is True
+
+
+def test_at_exact_verification_deadline_refund_still_reverts(direct_vm, direct_deploy, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+
+    # Exact verification_deadline_ts = 11:10:00Z
+    direct_vm.warp("2026-11-20T11:10:00Z")
+    with pytest.raises(Exception, match="Verification period still active"):
+        contract.claim_expired_epoch_refund(1)
+
+    # 1 second later (11:10:01Z) refund succeeds
+    direct_vm.warp("2026-11-20T11:10:01Z")
+    res = contract.claim_expired_epoch_refund(1)
+    assert res["status"] == "REFUNDED"
+
+
+def test_after_verification_deadline_verify_reverts(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-exp-ver", "HW-EV", "US", 9500, "https://telemetry.depin.io/ev")
+
+    direct_vm.warp("2026-11-20T11:10:01Z")
+    with pytest.raises(Exception, match="Verification window expired"):
+        contract.verify_node_telemetry_epoch("node-exp-ver", 1)
+
+
+def test_post_refund_prohibits_verification_and_slashing(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-post-ref", "HW-PR", "US", 9000, "https://telemetry.depin.io/pr")
+    contract.enroll_node_in_epoch("node-post-ref", 1)
+
+    direct_vm.warp("2026-11-20T11:15:00Z")
+    direct_vm.sender = direct_bob
+    ref = contract.claim_expired_epoch_refund(1)
+    assert ref["status"] == "REFUNDED"
+
+    # Attempt to verify / slash after REFUNDED must strictly revert
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-PR",
+        "region_code": "US",
+        "uptime_bps": 0,
+        "timestamp": ep["start_time_ts"] + 100,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/pr.*", {"status": 200, "body": telemetry})
+    with pytest.raises(Exception, match="Epoch is not open for verification"):
+        contract.verify_node_telemetry_epoch("node-post-ref", 1)
+
+    # Bond remains 100% intact and recoverable via operator exit
+    direct_vm.sender = direct_alice
+    ex = contract.deregister_depin_node("node-post-ref")
+    assert ex["released_bond_wei"] == MIN_BOND
+
+
+def test_post_finalized_prohibits_verification_slashing_and_refund(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-post-fin", "HW-PF", "US", 9000, "https://telemetry.depin.io/pf")
+
+    direct_vm.warp("2026-11-20T11:15:00Z")
+    fin = contract.finalize_epoch(1)
+    assert fin["status"] == "FINALIZED"
+
+    with pytest.raises(Exception, match="Epoch is not open for verification"):
+        contract.verify_node_telemetry_epoch("node-post-fin", 1)
+
+    direct_vm.sender = direct_bob
+    with pytest.raises(Exception, match="Epoch already finalized or refunded"):
+        contract.claim_expired_epoch_refund(1)
+
+
+def test_verification_window_bounds_soft_fail_refund(direct_vm, direct_deploy, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 5000
+    res = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 10)
+    assert res["success"] is False
+    assert res["refunded_wei"] == 5000
+    assert contract.get_refundable_balance(direct_bob) == 5000
+
+
+def test_exited_node_cannot_be_verified_or_enrolled(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-exited-v", "HW-EXV", "US", 9500, "https://telemetry.depin.io/exv")
+    contract.deregister_depin_node("node-exited-v")
+
+    with pytest.raises(Exception, match="Node is not active"):
+        contract.enroll_node_in_epoch("node-exited-v", 1)
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    with pytest.raises(Exception, match="Node has exited"):
+        contract.verify_node_telemetry_epoch("node-exited-v", 1)
+
+
+def test_withdraw_failure_restores_refundable_balance(direct_vm, direct_deploy, direct_alice, monkeypatch):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-wfail", "HW-WF", "US", 9500, "https://telemetry.depin.io/wf")
+    contract.deregister_depin_node("node-wfail")
+    assert contract.get_refundable_balance(direct_alice) == MIN_BOND
+
+    # Simulate external EOA transfer failure
+    import sys
+    mod = sys.modules.get("_contract_depin_coverage_verifier")
+    if mod is not None and hasattr(mod, "IEoaRecipient"):
+        class _FailRecipient:
+            def __init__(self, addr):
+                pass
+            def emit_transfer(self, value=0):
+                raise RuntimeError("EVM transfer reverted")
+        monkeypatch.setattr(mod, "IEoaRecipient", _FailRecipient)
+        res = contract.withdraw_refundable_balance()
+        assert res["success"] is False
+        assert contract.get_refundable_balance(direct_alice) == MIN_BOND
+        acct = contract.get_contract_accounting()
+        assert acct["total_refundable_balances"] == MIN_BOND
+        assert acct["native_custody_balance"] == MIN_BOND
+        assert acct["residue_wei"] == 0
+
+
+def test_telemetry_future_forged_timestamp_fails_closed(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-fut", "HW-FUT", "US", 9500, "https://telemetry.depin.io/fut")
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-FUT",
+        "region_code": "US",
+        "uptime_bps": 10000,
+        "timestamp": ep["end_time_ts"] + 1000,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/fut.*", {"status": 200, "body": telemetry})
+
+    res = contract.verify_node_telemetry_epoch("node-fut", 1)
+    assert res["telemetry_verified"] is False
+    assert res["coverage_band"] == "STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED"
+    assert res["reward_awarded_wei"] == 0
+    assert res["slash_applied_wei"] == 0
+
+
+def test_telemetry_non_numeric_timestamp_fails_closed(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-nnum", "HW-NN", "US", 9500, "https://telemetry.depin.io/nnum")
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-NN",
+        "region_code": "US",
+        "uptime_bps": 10000,
+        "timestamp": "not-a-timestamp",
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/nnum.*", {"status": 200, "body": telemetry})
+
+    res = contract.verify_node_telemetry_epoch("node-nnum", 1)
+    assert res["telemetry_verified"] is False
+    assert res["coverage_band"] == "STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED"
+    assert res["slash_applied_wei"] == 0
+
+
+def test_enroll_non_operator_reverts(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-enr-auth", "HW-EA2", "US", 9500, "https://telemetry.depin.io/ea2")
+
+    direct_vm.sender = direct_bob
+    with pytest.raises(Exception, match="Only node operator can enroll"):
+        contract.enroll_node_in_epoch("node-enr-auth", 1)
+
+
+def test_finalize_epoch_blocked_before_deadline_if_unsettled(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-fin-blk", "HW-FB", "US", 9500, "https://telemetry.depin.io/fb")
+    contract.enroll_node_in_epoch("node-fin-blk", 1)
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    with pytest.raises(Exception, match="Verification period still active"):
+        contract.finalize_epoch(1)
+
+
+def test_finalize_epoch_early_when_all_enrolled_settled(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-fin-ok", "HW-FO", "US", 9500, "https://telemetry.depin.io/fo")
+    contract.enroll_node_in_epoch("node-fin-ok", 1)
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-FO",
+        "region_code": "US",
+        "uptime_bps": 9850,
+        "timestamp": ep["start_time_ts"] + 100,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/fo.*", {"status": 200, "body": telemetry})
+    contract.verify_node_telemetry_epoch("node-fin-ok", 1)
+
+    direct_vm.sender = direct_bob
+    fin = contract.finalize_epoch(1)
+    assert fin["status"] == "FINALIZED"
+    assert fin["returned_wei"] == 5000
+    assert contract.get_refundable_balance(direct_bob) == 5000
+
+
+def test_post_exit_withdrawal_clears_refundable_balance(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 10000
+    ep = contract.fund_epoch_reward_pool_payable(1, EPOCH_DURATION, 600)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = MIN_BOND
+    contract.register_depin_node_payable("node-full-exit", "HW-FX", "US", 9500, "https://telemetry.depin.io/fx")
+    contract.enroll_node_in_epoch("node-full-exit", 1)
+
+    direct_vm.warp("2026-11-20T11:05:00Z")
+    telemetry = json.dumps({
+        "node_hardware_id": "HW-FX",
+        "region_code": "US",
+        "uptime_bps": 9850,
+        "timestamp": ep["start_time_ts"] + 100,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/fx.*", {"status": 200, "body": telemetry})
+    contract.verify_node_telemetry_epoch("node-full-exit", 1)
+
+    direct_vm.sender = direct_alice
+    ex = contract.deregister_depin_node("node-full-exit")
+    assert ex["released_bond_wei"] == MIN_BOND
+    assert contract.get_refundable_balance(direct_alice) == 5000 + MIN_BOND
+
+    w = contract.withdraw_refundable_balance()
+    assert w["success"] is True
+    assert w["amount"] == 5000 + MIN_BOND
+    assert contract.get_refundable_balance(direct_alice) == 0

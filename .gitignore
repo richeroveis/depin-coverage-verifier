@@ -7,3 +7,4 @@ evidence/_checkpoint.json
 node_modules/
 artifacts/
 .cache/
+.venv-deploy/

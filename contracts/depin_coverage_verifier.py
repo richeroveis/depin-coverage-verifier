@@ -18,6 +18,7 @@ BAND_STANDARD: str = "STANDARD_UPTIME_PASS"
 BAND_DEGRADED: str = "DEGRADED_THROTTLE_PENALTY"
 BAND_OFFLINE_SLASH: str = "OFFLINE_SPOOF_SLASH"
 BAND_FAIL_CLOSED: str = "TELEMETRY_UNAVAILABLE_FAIL_CLOSED"
+BAND_STALE_FAIL_CLOSED: str = "STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED"
 
 # Node operational status
 STATUS_ACTIVE: str = "ACTIVE"
@@ -25,10 +26,20 @@ STATUS_VERIFIED: str = "VERIFIED"
 STATUS_DEGRADED: str = "DEGRADED"
 STATUS_SLASHED: str = "SLASHED"
 STATUS_UNVERIFIED: str = "UNVERIFIED"
+STATUS_EXITED: str = "EXITED"
+
+# Epoch lifecycle status
+EPOCH_OPEN: str = "OPEN"
+EPOCH_FINALIZED: str = "FINALIZED"
+EPOCH_REFUNDED: str = "REFUNDED"
 
 # Window validation bounds (in seconds)
 MIN_EPOCH_DURATION: int = 60          # 1 minute floor
 MAX_EPOCH_DURATION: int = 2592000     # 30 days ceiling
+MIN_VERIFICATION_WINDOW: int = 60     # 1 minute floor
+MAX_VERIFICATION_WINDOW: int = 2592000
+DEFAULT_VERIFICATION_WINDOW: int = 600
+MAX_FUTURE_DRIFT_SECONDS: int = 300
 
 # Grid step
 GRID_STEP_BPS: int = 250
@@ -46,6 +57,8 @@ class DePINNode:
     staked_bond_wei: u256
     registered_at_ts: u256
     status: str
+    active: bool
+    locked_epoch_id: u256
     last_verified_epoch: u256
     lifetime_rewards_wei: u256
     lifetime_slashed_wei: u256
@@ -59,7 +72,10 @@ class EpochRewardPool:
     initial_pool_wei: u256
     start_time_ts: u256
     end_time_ts: u256
+    verification_deadline_ts: u256
+    status: str
     settled: bool
+    enrolled_node_count: u256
     settled_node_count: u256
 
 @allow_storage
@@ -70,26 +86,26 @@ class EpochVerificationRecord:
     observed_uptime_bps: u256
     coverage_band: str
     telemetry_verified: bool
+    telemetry_timestamp_epoch: u256
+    telemetry_in_epoch_window: bool
     reward_awarded_wei: u256
     slash_applied_wei: u256
     settled_at_ts: u256
 
 class DePINCoverageVerifier(gl.Contract):
-    # Accounting invariants (Rule 3 & 8)
     # Invariant: native_custody_balance == active_node_bonds + sponsor_reward_pool + total_refundable_balances
     native_custody_balance: u256
     active_node_bonds: u256
     sponsor_reward_pool: u256
     total_refundable_balances: u256
 
-    # Minimum bond floor
     min_node_bond_wei: u256
 
-    # Storage mappings
     nodes: TreeMap[str, DePINNode]
     node_ids: DynArray[str]
     epochs: TreeMap[u256, EpochRewardPool]
     epoch_ids: DynArray[u256]
+    enrollments: TreeMap[str, bool]
     verification_records: TreeMap[str, EpochVerificationRecord]
     refundable_balances: TreeMap[Address, u256]
 
@@ -142,44 +158,27 @@ class DePINCoverageVerifier(gl.Contract):
         telemetry_verified: bool,
         bond_wei: int,
         pool_share_wei: int,
+        fail_band: str = BAND_FAIL_CLOSED,
     ) -> tuple[str, str, int, int]:
         """
-        Shared node evaluation helper (Rule 5 & 6 & 7).
-        Enforces zero slash whenever observed_bps >= target_bps.
+        Shared node evaluation helper.
+        Enforces zero slash whenever observed_bps >= target_bps or fail-closed.
         Returns: (coverage_band, status, reward_wei, slash_wei)
         """
         if not telemetry_verified:
-            return (BAND_FAIL_CLOSED, STATUS_UNVERIFIED, 0, 0)
+            return (fail_band, STATUS_UNVERIFIED, 0, 0)
 
         if observed_bps >= target_bps:
-            # Zero slash invariant guaranteed
             if observed_bps >= 9750:
-                band = BAND_OPTIMAL
-                status = STATUS_VERIFIED
-                reward = pool_share_wei
-                slash = 0
-            else:
-                band = BAND_STANDARD
-                status = STATUS_VERIFIED
-                # 80 percent of base share for standard pass
-                reward = (pool_share_wei * 80) // 100
-                slash = 0
-        else:
-            # Underperformed target
-            half_target = target_bps // 2
-            if observed_bps >= half_target:
-                band = BAND_DEGRADED
-                status = STATUS_DEGRADED
-                reward = (pool_share_wei * 25) // 100
-                slash = 0
-            else:
-                band = BAND_OFFLINE_SLASH
-                status = STATUS_SLASHED
-                reward = 0
-                # Slash 20 percent of bond, capped by existing bond
-                slash = min(bond_wei, (bond_wei * 20) // 100)
+                return (BAND_OPTIMAL, STATUS_VERIFIED, pool_share_wei, 0)
+            return (BAND_STANDARD, STATUS_VERIFIED, (pool_share_wei * 80) // 100, 0)
 
-        return (band, status, reward, slash)
+        half_target = target_bps // 2
+        if observed_bps >= half_target:
+            return (BAND_DEGRADED, STATUS_DEGRADED, (pool_share_wei * 25) // 100, 0)
+
+        slash = min(bond_wei, (bond_wei * 20) // 100)
+        return (BAND_OFFLINE_SLASH, STATUS_SLASHED, 0, slash)
 
     # -------------------------------------------------------------------------
     # Public views
@@ -215,6 +214,8 @@ class DePINCoverageVerifier(gl.Contract):
             "staked_bond_wei": int(n.staked_bond_wei),
             "registered_at_ts": int(n.registered_at_ts),
             "status": n.status,
+            "active": n.active,
+            "locked_epoch_id": int(n.locked_epoch_id),
             "last_verified_epoch": int(n.last_verified_epoch),
             "lifetime_rewards_wei": int(n.lifetime_rewards_wei),
             "lifetime_slashed_wei": int(n.lifetime_slashed_wei),
@@ -233,7 +234,10 @@ class DePINCoverageVerifier(gl.Contract):
             "initial_pool_wei": int(ep.initial_pool_wei),
             "start_time_ts": int(ep.start_time_ts),
             "end_time_ts": int(ep.end_time_ts),
+            "verification_deadline_ts": int(ep.verification_deadline_ts),
+            "status": ep.status,
             "settled": ep.settled,
+            "enrolled_node_count": int(ep.enrolled_node_count),
             "settled_node_count": int(ep.settled_node_count),
         }
 
@@ -249,6 +253,8 @@ class DePINCoverageVerifier(gl.Contract):
             "observed_uptime_bps": int(vr.observed_uptime_bps),
             "coverage_band": vr.coverage_band,
             "telemetry_verified": vr.telemetry_verified,
+            "telemetry_timestamp_epoch": int(vr.telemetry_timestamp_epoch),
+            "telemetry_in_epoch_window": vr.telemetry_in_epoch_window,
             "reward_awarded_wei": int(vr.reward_awarded_wei),
             "slash_applied_wei": int(vr.slash_applied_wei),
             "settled_at_ts": int(vr.settled_at_ts),
@@ -263,28 +269,27 @@ class DePINCoverageVerifier(gl.Contract):
         return self.refundable_balances[account]
 
     # -------------------------------------------------------------------------
-    # Public write methods (Payable & State Transitions)
+    # Public write methods
     # -------------------------------------------------------------------------
     @gl.public.write.payable
     def fund_epoch_reward_pool_payable(
         self,
         epoch_id: u256,
         duration_seconds: u256,
+        verification_window_seconds: u256 = u256(DEFAULT_VERIFICATION_WINDOW),
     ) -> dict:
         """
-        Fund epoch reward pool with native GEN.
-        Non-trapping soft-fail: credits 100 percent of value to refundable_balances on error.
+        Fund epoch reward pool with native GEN and define non-overlapping
+        coverage window [start, end] and verification period (end, deadline].
         """
         sender = gl.message.sender_address
         sent_value = gl.message.value
         self.native_custody_balance += sent_value
 
-        # Soft-fail validation checks
         if sent_value == 0:
             return {"success": False, "reason": "Zero funding value", "refunded_wei": 0}
 
         if epoch_id in self.epochs:
-            # Epoch already registered: soft refund
             self._credit_refundable(sender, sent_value)
             return {
                 "success": False,
@@ -301,9 +306,19 @@ class DePINCoverageVerifier(gl.Contract):
                 "refunded_wei": int(sent_value),
             }
 
+        ver_win = int(verification_window_seconds)
+        if ver_win < MIN_VERIFICATION_WINDOW or ver_win > MAX_VERIFICATION_WINDOW:
+            self._credit_refundable(sender, sent_value)
+            return {
+                "success": False,
+                "reason": "Verification window outside bounds",
+                "refunded_wei": int(sent_value),
+            }
+
         now_ts = self._get_consensus_time()
         start_ts = now_ts
         end_ts = now_ts + dur
+        deadline_ts = end_ts + ver_win
 
         self.epochs[epoch_id] = EpochRewardPool(
             epoch_id=epoch_id,
@@ -312,7 +327,10 @@ class DePINCoverageVerifier(gl.Contract):
             initial_pool_wei=sent_value,
             start_time_ts=u256(start_ts),
             end_time_ts=u256(end_ts),
+            verification_deadline_ts=u256(deadline_ts),
+            status=EPOCH_OPEN,
             settled=False,
+            enrolled_node_count=u256(0),
             settled_node_count=u256(0),
         )
         self.epoch_ids.append(epoch_id)
@@ -324,6 +342,7 @@ class DePINCoverageVerifier(gl.Contract):
             "funded_wei": int(sent_value),
             "start_time_ts": start_ts,
             "end_time_ts": end_ts,
+            "verification_deadline_ts": deadline_ts,
         }
 
     @gl.public.write.payable
@@ -343,7 +362,6 @@ class DePINCoverageVerifier(gl.Contract):
         sent_value = gl.message.value
         self.native_custody_balance += sent_value
 
-        # Validate node_id non-empty and unique
         if not node_id or len(node_id) > 64:
             self._credit_refundable(sender, sent_value)
             return {"success": False, "reason": "Invalid node_id", "refunded_wei": int(sent_value)}
@@ -352,7 +370,6 @@ class DePINCoverageVerifier(gl.Contract):
             self._credit_refundable(sender, sent_value)
             return {"success": False, "reason": "Node ID already registered", "refunded_wei": int(sent_value)}
 
-        # Validate hardware_id, region_code, url
         if not hardware_id or len(hardware_id) > 64 or not region_code or len(region_code) > 16:
             self._credit_refundable(sender, sent_value)
             return {"success": False, "reason": "Invalid hardware_id or region_code", "refunded_wei": int(sent_value)}
@@ -361,18 +378,15 @@ class DePINCoverageVerifier(gl.Contract):
             self._credit_refundable(sender, sent_value)
             return {"success": False, "reason": "URL must start with https://", "refunded_wei": int(sent_value)}
 
-        # Validate target_uptime_bps discrete 250-bps grid
         tgt_bps = int(target_uptime_bps)
         if tgt_bps < MIN_TARGET_BPS or tgt_bps > MAX_TARGET_BPS or (tgt_bps % GRID_STEP_BPS != 0):
             self._credit_refundable(sender, sent_value)
             return {"success": False, "reason": "target_uptime_bps must be multiple of 250 in [250, 10000]", "refunded_wei": int(sent_value)}
 
-        # Check bond requirement
         if sent_value < self.min_node_bond_wei:
             self._credit_refundable(sender, sent_value)
             return {"success": False, "reason": "Insufficient bond amount", "refunded_wei": int(sent_value)}
 
-        # Split bond and surplus
         bond_amount = self.min_node_bond_wei
         surplus = sent_value - bond_amount
 
@@ -390,6 +404,8 @@ class DePINCoverageVerifier(gl.Contract):
             staked_bond_wei=bond_amount,
             registered_at_ts=u256(now_ts),
             status=STATUS_ACTIVE,
+            active=True,
+            locked_epoch_id=u256(0),
             last_verified_epoch=u256(0),
             lifetime_rewards_wei=u256(0),
             lifetime_slashed_wei=u256(0),
@@ -401,13 +417,14 @@ class DePINCoverageVerifier(gl.Contract):
             "node_id": node_id,
             "staked_bond_wei": int(bond_amount),
             "surplus_refunded_wei": int(surplus),
+            "registered_at_ts": now_ts,
         }
 
     @gl.public.write
-    def verify_node_telemetry_epoch(self, node_id: str, epoch_id: u256) -> dict:
+    def enroll_node_in_epoch(self, node_id: str, epoch_id: u256) -> dict:
         """
-        Verify telemetry after epoch close via nondet fetch and discrete 250-bps consensus.
-        Enforces 100 percent exact validator agreement on prompt comparative.
+        Operator-authorized enrollment of an active node into an OPEN epoch
+        before its covered window ends. Locks node exit until epoch obligation settles.
         """
         if node_id not in self.nodes:
             raise gl.vm.UserError("Node not found")
@@ -417,15 +434,72 @@ class DePINCoverageVerifier(gl.Contract):
         node = self.nodes[node_id]
         epoch = self.epochs[epoch_id]
 
+        if gl.message.sender_address != node.operator:
+            raise gl.vm.UserError("Only node operator can enroll")
+        if not node.active or node.status == STATUS_EXITED:
+            raise gl.vm.UserError("Node is not active")
+        if epoch.status != EPOCH_OPEN:
+            raise gl.vm.UserError("Epoch is not open")
+
+        if node.locked_epoch_id != u256(0):
+            prev_ep = self.epochs[node.locked_epoch_id]
+            if prev_ep.status == EPOCH_OPEN:
+                raise gl.vm.UserError("Node has active unsettled epoch obligation")
+
+        now_ts = self._get_consensus_time()
+        if now_ts > int(epoch.end_time_ts) or int(node.registered_at_ts) > int(epoch.end_time_ts):
+            raise gl.vm.UserError("NODE_REGISTERED_AFTER_EPOCH_WINDOW")
+
+        enroll_key = f"{node_id}:{int(epoch_id)}"
+        if enroll_key in self.enrollments:
+            raise gl.vm.UserError("Node already enrolled in epoch")
+
+        self.enrollments[enroll_key] = True
+        node.locked_epoch_id = epoch_id
+        epoch.enrolled_node_count += u256(1)
+
+        return {
+            "success": True,
+            "node_id": node_id,
+            "epoch_id": int(epoch_id),
+        }
+
+    @gl.public.write
+    def verify_node_telemetry_epoch(self, node_id: str, epoch_id: u256) -> dict:
+        """
+        Verify telemetry during the defined verification period [end_time_ts, verification_deadline_ts].
+        Enforces epoch-window node registration, epoch-bound telemetry timestamping, and 250-bps consensus.
+        """
+        if node_id not in self.nodes:
+            raise gl.vm.UserError("Node not found")
+        if epoch_id not in self.epochs:
+            raise gl.vm.UserError("Epoch not found")
+
+        node = self.nodes[node_id]
+        epoch = self.epochs[epoch_id]
+
+        if not node.active or node.status == STATUS_EXITED:
+            raise gl.vm.UserError("Node has exited")
+        if epoch.status != EPOCH_OPEN:
+            raise gl.vm.UserError("Epoch is not open for verification")
+
+        if int(node.registered_at_ts) > int(epoch.end_time_ts):
+            raise gl.vm.UserError("NODE_REGISTERED_AFTER_EPOCH_WINDOW")
+
         now_ts = self._get_consensus_time()
         if now_ts < int(epoch.end_time_ts):
             raise gl.vm.UserError("Epoch window still active")
+        if now_ts > int(epoch.verification_deadline_ts):
+            raise gl.vm.UserError("Verification window expired")
 
         record_key = f"{node_id}:{int(epoch_id)}"
         if record_key in self.verification_records:
             raise gl.vm.UserError("Node already verified for this epoch")
 
-        # Snapshot storage into plain locals (Rule 4)
+        # Snapshot storage into plain locals before gl.nondet
+        epoch_start_local = int(epoch.start_time_ts)
+        epoch_end_local = int(epoch.end_time_ts)
+        now_ts_local = now_ts
         target_bps_local = int(node.target_uptime_bps)
         bond_local = int(node.staked_bond_wei)
         node_hw_local = str(node.hardware_id)
@@ -433,11 +507,9 @@ class DePINCoverageVerifier(gl.Contract):
         url_local = str(node.telemetry_endpoint_url)
         avail_pool_local = int(epoch.reward_pool_wei)
 
-        # Baseline per-node share allocation (max 50 percent of pool or remaining pool)
         base_share_wei = min(avail_pool_local, max(1, avail_pool_local // 2))
 
         def nondet_eval() -> dict:
-            # Strictly fail closed on render failure or < 32 chars (Rule 9)
             raw_rendered = None
             try:
                 raw_rendered = gl.nondet.web.render(url_local)
@@ -445,63 +517,79 @@ class DePINCoverageVerifier(gl.Contract):
                 raw_rendered = None
 
             if not raw_rendered or len(raw_rendered) < 32:
-                band, st, rew, slsh = self._compute_node_state(
-                    observed_bps=0,
-                    target_bps=target_bps_local,
-                    telemetry_verified=False,
-                    bond_wei=bond_local,
-                    pool_share_wei=base_share_wei,
-                )
                 return {
-                    "telemetry_verified": False,
+                    "source_fetch_ok": False,
+                    "telemetry_timestamp_epoch": 0,
+                    "telemetry_in_epoch_window": False,
                     "observed_uptime_bps": 0,
-                    "coverage_band": band,
-                    "reward_wei": rew,
-                    "slash_wei": slsh,
+                    "coverage_band": BAND_FAIL_CLOSED,
+                    "reward_wei": 0,
+                    "slash_wei": 0,
                 }
 
-            # Defensively parse telemetry JSON
             try:
                 first_brace = raw_rendered.find("{")
                 last_brace = raw_rendered.rfind("}")
                 if first_brace == -1 or last_brace == -1:
-                    band, st, rew, slsh = self._compute_node_state(
-                        observed_bps=0,
-                        target_bps=target_bps_local,
-                        telemetry_verified=False,
-                        bond_wei=bond_local,
-                        pool_share_wei=base_share_wei,
-                    )
                     return {
-                        "telemetry_verified": False,
+                        "source_fetch_ok": False,
+                        "telemetry_timestamp_epoch": 0,
+                        "telemetry_in_epoch_window": False,
                         "observed_uptime_bps": 0,
-                        "coverage_band": band,
-                        "reward_wei": rew,
-                        "slash_wei": slsh,
+                        "coverage_band": BAND_FAIL_CLOSED,
+                        "reward_wei": 0,
+                        "slash_wei": 0,
                     }
+
                 parsed = json.loads(raw_rendered[first_brace : last_brace + 1])
+                raw_ts = parsed.get("telemetry_timestamp_epoch")
+                if raw_ts is None:
+                    raw_ts = parsed.get("timestamp")
+
+                if raw_ts is None or isinstance(raw_ts, bool):
+                    return {
+                        "source_fetch_ok": True,
+                        "telemetry_timestamp_epoch": 0,
+                        "telemetry_in_epoch_window": False,
+                        "observed_uptime_bps": 0,
+                        "coverage_band": BAND_STALE_FAIL_CLOSED,
+                        "reward_wei": 0,
+                        "slash_wei": 0,
+                    }
+
+                telemetry_ts = int(raw_ts)
+                in_window = (
+                    telemetry_ts > 0
+                    and telemetry_ts >= epoch_start_local
+                    and telemetry_ts <= epoch_end_local
+                    and telemetry_ts <= now_ts_local + MAX_FUTURE_DRIFT_SECONDS
+                )
+                if not in_window:
+                    return {
+                        "source_fetch_ok": True,
+                        "telemetry_timestamp_epoch": telemetry_ts,
+                        "telemetry_in_epoch_window": False,
+                        "observed_uptime_bps": 0,
+                        "coverage_band": BAND_STALE_FAIL_CLOSED,
+                        "reward_wei": 0,
+                        "slash_wei": 0,
+                    }
+
                 parsed_hw = str(parsed.get("node_hardware_id", ""))
                 parsed_reg = str(parsed.get("region_code", ""))
                 raw_uptime = int(parsed.get("uptime_bps", 0))
 
-                # Identity mismatch -> spoof detected -> slash
                 if parsed_hw != node_hw_local or parsed_reg != node_reg_local:
-                    band, st, rew, slsh = self._compute_node_state(
-                        observed_bps=0,
-                        target_bps=target_bps_local,
-                        telemetry_verified=True,
-                        bond_wei=bond_local,
-                        pool_share_wei=base_share_wei,
-                    )
                     return {
-                        "telemetry_verified": True,
+                        "source_fetch_ok": True,
+                        "telemetry_timestamp_epoch": telemetry_ts,
+                        "telemetry_in_epoch_window": True,
                         "observed_uptime_bps": 0,
                         "coverage_band": BAND_OFFLINE_SLASH,
                         "reward_wei": 0,
                         "slash_wei": min(bond_local, (bond_local * 20) // 100),
                     }
 
-                # Discrete 250-bps grid quantization
                 quantized_bps = self._quantize_uptime_bps(raw_uptime)
                 band, st, rew, slsh = self._compute_node_state(
                     observed_bps=quantized_bps,
@@ -511,45 +599,48 @@ class DePINCoverageVerifier(gl.Contract):
                     pool_share_wei=base_share_wei,
                 )
                 return {
-                    "telemetry_verified": True,
+                    "source_fetch_ok": True,
+                    "telemetry_timestamp_epoch": telemetry_ts,
+                    "telemetry_in_epoch_window": True,
                     "observed_uptime_bps": quantized_bps,
                     "coverage_band": band,
                     "reward_wei": rew,
                     "slash_wei": slsh,
                 }
             except Exception:
-                # Malformed payload -> fail closed
-                band, st, rew, slsh = self._compute_node_state(
-                    observed_bps=0,
-                    target_bps=target_bps_local,
-                    telemetry_verified=False,
-                    bond_wei=bond_local,
-                    pool_share_wei=base_share_wei,
-                )
                 return {
-                    "telemetry_verified": False,
+                    "source_fetch_ok": False,
+                    "telemetry_timestamp_epoch": 0,
+                    "telemetry_in_epoch_window": False,
                     "observed_uptime_bps": 0,
-                    "coverage_band": band,
-                    "reward_wei": rew,
-                    "slash_wei": slsh,
+                    "coverage_band": BAND_STALE_FAIL_CLOSED,
+                    "reward_wei": 0,
+                    "slash_wei": 0,
                 }
 
         verdict = gl.eq_principle.prompt_comparative(
             nondet_eval,
-            "Validators must agree exactly on telemetry_verified, observed_uptime_bps quantized on 250-bps grid, coverage_band, reward_wei, and slash_wei.",
+            "Validators must agree exactly on source_fetch_ok, telemetry_timestamp_epoch, telemetry_in_epoch_window, observed_uptime_bps quantized on 250-bps grid, coverage_band, reward_wei, and slash_wei.",
         )
 
-        telemetry_verified = bool(verdict["telemetry_verified"])
+        source_fetch_ok = bool(verdict["source_fetch_ok"])
+        telemetry_ts_epoch = int(verdict["telemetry_timestamp_epoch"])
+        telemetry_in_window = bool(verdict["telemetry_in_epoch_window"])
         observed_uptime_bps = int(verdict["observed_uptime_bps"])
         coverage_band = str(verdict["coverage_band"])
         reward_wei = int(verdict["reward_wei"])
         slash_wei = int(verdict["slash_wei"])
 
-        # Enforce zero-slash invariant strictly
+        if not source_fetch_ok or not telemetry_in_window or coverage_band in (BAND_FAIL_CLOSED, BAND_STALE_FAIL_CLOSED):
+            telemetry_verified = False
+            reward_wei = 0
+            slash_wei = 0
+        else:
+            telemetry_verified = True
+
         if observed_uptime_bps >= target_bps_local:
             slash_wei = 0
 
-        # Execute fund accounting transitions
         actual_reward = 0
         if reward_wei > 0:
             actual_reward = min(reward_wei, int(epoch.reward_pool_wei))
@@ -563,13 +654,14 @@ class DePINCoverageVerifier(gl.Contract):
             actual_slash = min(slash_wei, int(node.staked_bond_wei))
             node.staked_bond_wei -= u256(actual_slash)
             self.active_node_bonds -= u256(actual_slash)
-            # Slashed collateral returned to pool to preserve custody
             self.sponsor_reward_pool += u256(actual_slash)
             epoch.reward_pool_wei += u256(actual_slash)
             node.lifetime_slashed_wei += u256(actual_slash)
 
-        # Update node status
         node.last_verified_epoch = epoch_id
+        if node.locked_epoch_id == epoch_id:
+            node.locked_epoch_id = u256(0)
+
         if coverage_band in (BAND_OPTIMAL, BAND_STANDARD):
             node.status = STATUS_VERIFIED
         elif coverage_band == BAND_DEGRADED:
@@ -587,6 +679,8 @@ class DePINCoverageVerifier(gl.Contract):
             observed_uptime_bps=u256(observed_uptime_bps),
             coverage_band=coverage_band,
             telemetry_verified=telemetry_verified,
+            telemetry_timestamp_epoch=u256(max(0, telemetry_ts_epoch)),
+            telemetry_in_epoch_window=telemetry_in_window,
             reward_awarded_wei=u256(actual_reward),
             slash_applied_wei=u256(actual_slash),
             settled_at_ts=u256(now_ts),
@@ -596,6 +690,8 @@ class DePINCoverageVerifier(gl.Contract):
             "node_id": node_id,
             "epoch_id": int(epoch_id),
             "telemetry_verified": telemetry_verified,
+            "telemetry_timestamp_epoch": telemetry_ts_epoch,
+            "telemetry_in_epoch_window": telemetry_in_window,
             "observed_uptime_bps": observed_uptime_bps,
             "coverage_band": coverage_band,
             "reward_awarded_wei": actual_reward,
@@ -603,43 +699,122 @@ class DePINCoverageVerifier(gl.Contract):
         }
 
     @gl.public.write
-    def claim_expired_epoch_refund(self, epoch_id: u256) -> dict:
+    def deregister_depin_node(self, node_id: str) -> dict:
         """
-        Refund 100 percent of remaining reward pool to sponsor on epoch timeout (Rule 10).
+        Operator-authorized exit releasing remaining staked bond after settlement obligations clear.
+        """
+        if node_id not in self.nodes:
+            raise gl.vm.UserError("Node not found")
+
+        node = self.nodes[node_id]
+        if gl.message.sender_address != node.operator:
+            raise gl.vm.UserError("Only node operator can exit")
+        if not node.active or node.status == STATUS_EXITED:
+            raise gl.vm.UserError("Node already exited")
+
+        if node.locked_epoch_id != u256(0):
+            ep = self.epochs[node.locked_epoch_id]
+            if ep.status == EPOCH_OPEN:
+                raise gl.vm.UserError("Active epoch obligation unsettled")
+
+        remaining_bond = node.staked_bond_wei
+        node.staked_bond_wei = u256(0)
+        node.status = STATUS_EXITED
+        node.active = False
+        node.locked_epoch_id = u256(0)
+
+        self.active_node_bonds -= remaining_bond
+        self._credit_refundable(node.operator, remaining_bond)
+
+        return {
+            "success": True,
+            "node_id": node_id,
+            "released_bond_wei": int(remaining_bond),
+        }
+
+    @gl.public.write
+    def finalize_epoch(self, epoch_id: u256) -> dict:
+        """
+        Finalize an OPEN epoch after verification completes or deadline passes,
+        returning any unallocated sponsor remainder and locking out further verification/slashing.
         """
         if epoch_id not in self.epochs:
             raise gl.vm.UserError("Epoch not found")
 
         epoch = self.epochs[epoch_id]
-        sender = gl.message.sender_address
-
-        if sender != epoch.sponsor:
-            raise gl.vm.UserError("Only epoch sponsor can claim refund")
+        if epoch.status != EPOCH_OPEN:
+            raise gl.vm.UserError("Epoch already finalized or refunded")
 
         now_ts = self._get_consensus_time()
         if now_ts < int(epoch.end_time_ts):
-            raise gl.vm.UserError("Epoch has not expired yet")
+            raise gl.vm.UserError("Epoch window still active")
 
-        remaining = int(epoch.reward_pool_wei)
-        if remaining == 0:
-            return {"success": False, "reason": "Reward pool empty", "refunded_wei": 0}
+        if now_ts <= int(epoch.verification_deadline_ts):
+            all_settled = (
+                int(epoch.enrolled_node_count) > 0
+                and int(epoch.settled_node_count) >= int(epoch.enrolled_node_count)
+            )
+            if not all_settled:
+                raise gl.vm.UserError("Verification period still active")
 
+        remaining = epoch.reward_pool_wei
         epoch.reward_pool_wei = u256(0)
+        epoch.status = EPOCH_FINALIZED
         epoch.settled = True
-        self.sponsor_reward_pool -= u256(remaining)
-        self._credit_refundable(sender, u256(remaining))
+
+        if remaining > 0:
+            self.sponsor_reward_pool -= remaining
+            self._credit_refundable(epoch.sponsor, remaining)
 
         return {
             "success": True,
             "epoch_id": int(epoch_id),
-            "refunded_wei": remaining,
+            "returned_wei": int(remaining),
+            "status": EPOCH_FINALIZED,
+        }
+
+    @gl.public.write
+    def claim_expired_epoch_refund(self, epoch_id: u256) -> dict:
+        """
+        Refund 100 percent of remaining reward pool to sponsor strictly after verification_deadline_ts.
+        Marks epoch REFUNDED (terminal), prohibiting any subsequent verification or slashing.
+        """
+        if epoch_id not in self.epochs:
+            raise gl.vm.UserError("Epoch not found")
+
+        epoch = self.epochs[epoch_id]
+        if epoch.status != EPOCH_OPEN:
+            raise gl.vm.UserError("Epoch already finalized or refunded")
+
+        sender = gl.message.sender_address
+        if sender != epoch.sponsor:
+            raise gl.vm.UserError("Only epoch sponsor can claim refund")
+
+        now_ts = self._get_consensus_time()
+        if now_ts <= int(epoch.verification_deadline_ts):
+            raise gl.vm.UserError("Verification period still active")
+
+        remaining = epoch.reward_pool_wei
+        epoch.reward_pool_wei = u256(0)
+        epoch.status = EPOCH_REFUNDED
+        epoch.settled = True
+
+        if remaining > 0:
+            self.sponsor_reward_pool -= remaining
+            self._credit_refundable(sender, remaining)
+
+        return {
+            "success": True,
+            "epoch_id": int(epoch_id),
+            "refunded_wei": int(remaining),
+            "status": EPOCH_REFUNDED,
         }
 
     @gl.public.write
     def withdraw_refundable_balance(self) -> dict:
         """
         Withdraw credited refundable balance via IEoaRecipient.emit_transfer.
-        Preserves balance intact if delivery fails (Rule 3 & 8).
+        Preserves balance intact if external transfer fails.
         """
         sender = gl.message.sender_address
         if sender not in self.refundable_balances:
@@ -649,7 +824,6 @@ class DePINCoverageVerifier(gl.Contract):
         if amount == 0:
             return {"success": False, "reason": "Zero balance", "amount": 0}
 
-        # Checks-Effects: deduct state first
         self.refundable_balances[sender] = u256(0)
         self.total_refundable_balances -= amount
         self.native_custody_balance -= amount
@@ -658,7 +832,6 @@ class DePINCoverageVerifier(gl.Contract):
             recipient = IEoaRecipient(sender)
             recipient.emit_transfer(value=amount)
         except Exception:
-            # Revert state changes if transfer fails
             self.refundable_balances[sender] = amount
             self.total_refundable_balances += amount
             self.native_custody_balance += amount
