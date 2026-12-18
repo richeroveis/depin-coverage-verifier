@@ -1,96 +1,56 @@
 # DePIN Coverage Verifier Intelligent Contract
 
-Production-grade GenLayer Intelligent Contract implementing staked DePIN hardware node uptime and geographic telemetry verification with multi-validator consensus settlement on GenLayer Studionet.
+Production-grade GenLayer Intelligent Contract (`GenVM v0.4`) for staked DePIN hardware node uptime verification, geographic telemetry settlement, challenge resolution, and dual-domain native GEN custody conservation.
 
----
-
-## Architecture and Core Design
-
-The contract manages the lifecycle of decentralized physical infrastructure network (DePIN) nodes, epoch-based reward pools, and epoch-bound telemetry validation across three strictly non-overlapping time phases:
-1. **Covered Epoch Window** `[start_time_ts, end_time_ts]`: Nodes register and enroll up to `end_time_ts`.
-2. **Defined Verification Period** `(end_time_ts, verification_deadline_ts]`: Keepers/operators submit telemetry verifications; sponsor refunds are blocked.
-3. **Sponsor Refund Window** `(verification_deadline_ts, +inf)`: Unallocated sponsor funds can be reclaimed (`REFUNDED`), permanently locking out further verification or slashing.
-
-### 1. Discrete 250-bps Grid Consensus
-- Raw observed telemetry uptimes are mapped onto a discrete 250-bps grid (41 discrete states between 0 and 10,000 bps).
-- Payout amounts, slashing penalties, and coverage bands are deterministically derived from the quantized grid state.
-- Live validator consensus in `gl.eq_principle.prompt_comparative` enforces exact agreement on `source_fetch_ok`, `telemetry_timestamp_epoch`, `telemetry_in_epoch_window`, `observed_uptime_bps`, `coverage_band`, `reward_wei`, and `slash_wei`.
-
-### 2. Epoch-Bound Telemetry and Fail-Closed Processing
-- Validators retrieve public HTTPS telemetry endpoints via `gl.nondet.web.render`.
-- Telemetry records must provide an explicit `telemetry_timestamp_epoch` (or `timestamp`) inside `[start_time_ts, end_time_ts]` and within `now_ts + 300s`.
-- Missing, unparseable, stale, or out-of-window telemetry fails closed as `STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED` (0 reward, 0 slash).
-- Nodes registered after `epoch.end_time_ts` are strictly rejected (`NODE_REGISTERED_AFTER_EPOCH_WINDOW`).
-
-### 3. Operator-Authorized Exit and Bond Recovery
-- Operators exit via `deregister_depin_node(node_id)` once active `OPEN` epoch obligations have settled, finalized, or refunded.
-- Remaining `staked_bond_wei` (net of any settled slashes) is released exact-once into `refundable_balances[operator]` (accumulating via `+=`) and withdrawn to the operator EOA via `withdraw_refundable_balance()`.
-
-### 4. Strict Native GEN Custody Conservation
-- Native GEN custody balance strictly equals:
-  `native_custody_balance == active_node_bonds + sponsor_reward_pool + total_refundable_balances`
-- 0-wei stranded residue is maintained across all contract transitions.
-
----
-
-## On-Chain Deployment Proof (Studionet v2)
+## GenLayer Studionet v3 Deployment (GenVM v0.4)
 
 - **Network**: GenLayer Studionet (Chain ID: `61999`)
-- **RPC URL**: `https://studio.genlayer.com/api`
-- **Contract Address**: `0x812d8E549418401d64DBab70Bb1ae110D6CFf235`
-- **Deploy Transaction**: `0x0da1289d82563c18e1c74710d8962dca4887283a553e22718168691b6efef484`
-- **Source Code Hash (LF SHA-256)**: `9bc56ea0c9c402155988baabb2691a78040c9d7c7f1c9024bfe295760834bca5`
-- **Git Release Tag**: `studionet-v2`
+- **RPC Endpoint**: `https://studio.genlayer.com/api`
+- **Contract Address**: `0x724D6F91E17c7fb5F6Fd41F1B3225916928beb9a`
+- **Studio Explorer**: https://explorer-studio.genlayer.com/address/0x724D6F91E17c7fb5F6Fd41F1B3225916928beb9a
+- **Pinned GenVM v0.4 Header**: `# { "Depends": "py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0" }`
+- **Deploy Transaction**: `0x1e2933c905aacb7e7656730bb099e10d7af04ee4965b730d983da51cfe0e991f`
+- **Deployed Source Hash (LF SHA-256)**: `45453c8842cfceb4c1e820469f1341f02fbd2d6328089c3810aa5c99e6c64094` (`34,710 bytes`)
+- **Git Release Tag**: `studionet-v3-v04`
 
-### Multi-Signer Accounts
-- **Sponsor / Deployer EOA**: `0x154a452b0755EE812014C1405B15D905BA06f9c7`
-- **Operator EOA**: `0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1`
+## Architecture and Security Guarantees
 
-### Live Finalized Transactions (v2)
+1. **Two-Phase Operator-Authorized Exit Lock**:
+   - `request_node_exit(node_id)` marks `exit_requested = True`, preventing enrollment into any future epoch while keeping staked bond locked.
+   - `deregister_depin_node(node_id)` checks `_exit_state(node_id)` (shared with view `get_node_exit_eligibility`) and strictly reverts while any obligated epoch (`OPEN`) or unresolved challenge (`OPEN`) exists.
+   - Once obligations settle (`FINALIZED` or `REFUNDED`), the operator reclaims exact remaining bond (`staked_bond_wei`) once and withdraws via `claim_refundable_balance()`.
+2. **Strict Window Boundaries and Anti-Staleness Consensus**:
+   - Covered epochs enforce objective boundaries `[start_time_ts, end_time_ts]` and `(end_time_ts, verification_deadline_epoch]` derived from `gl.message.raw.get("datetime")`, with no privileged clock backdoors.
+   - Late nodes (`registered_at_ts > end_time_ts`) are rejected (`NODE_REGISTERED_AFTER_EPOCH_WINDOW`).
+   - `_evaluate_telemetry_nondet` runs strictly at module scope without touching `self.*`, sanitizes untrusted inputs, binds telemetry timestamps strictly to `[start_time_ts, end_time_ts]`, fails closed on missing/short/stale data (`0` reward, `0` slash), quantizes valid uptime onto a 250-bps grid, and enforces `slash == 0` when `observed_uptime_bps >= target_uptime_bps`.
+3. **Dual-Domain Custody Separation & Soft-Fail Refunds**:
+   - Domain A (`domain_a_vault_balance == domain_a_unallocated_pools + domain_a_reserved_rewards`) isolates sponsor epoch pools from Domain B (`domain_b_custody_balance == active_node_bonds + active_challenge_bonds + total_refundable_balances`).
+   - Payable validation errors credit 100% of `gl.message.value` into `refunds[sender]` without trapping user funds.
+   - `IEoaRecipient.emit_transfer(value=amount)` executes EOA payouts and restores all balances cleanly on delivery failure.
 
-| Stage | Transaction Hash | Result |
-| :--- | :--- | :--- |
-| Deploy v2 | `0x0da1289d82563c18e1c74710d8962dca4887283a553e22718168691b6efef484` | `MAJORITY_AGREE` |
-| Fund Epoch 4 (300s window + 300s verification) | `0x7dcfe3411879e211399a52767148f3fc6f389ec1b6ca056219a2a397a1a9851c` | `MAJORITY_AGREE` |
-| Register `node-v2-004` | `0x924d055c339a7fdb982351fb8fbf83957501f6092032e08a8419631e5d83bb3a` | `MAJORITY_AGREE` |
-| Enroll `node-v2-004` in Epoch 4 | `0x86d4e55ac6bec01c5179fbfe1c31e9555ef19c7d8369da190dcea90d2769035f` | `MAJORITY_AGREE` |
-| Live Validator Consensus Verification (`node-v2-004:4`) | `0x1c8e0aa96d022f4125e8c779c1d53a76121d86630d0c1557d078bbbb81d37171` | `MAJORITY_AGREE` |
-| Finalize Epoch 4 (`FINALIZED`) | `0xdad2822181d85d20dc0c0c069851be50c22ed3346596f367ed7d41c5ef236275` | `MAJORITY_AGREE` |
-| Operator Exit `node-v2-004` (`EXITED`) | `0xe0dd7c09ec88c72b62f1c640086cbfdae639ffe92e29eb380ffb5243ae3131d8` | `MAJORITY_AGREE` |
-| Sponsor Refund Expired Epoch 2 (`REFUNDED`) | `0x35ceb18468fd2314affd35b52f114a4f2d4c0a784f33fc12b06bb1bb1c5b3cb0` | `MAJORITY_AGREE` |
-| Operator Exit `node-v2-002` (post-`REFUNDED`) | `0x90526c286ff92cbc7c09cd668177ba0e4fe19027d49e81001cc4ee12d013ca8d` | `MAJORITY_AGREE` |
-| Sponsor EOA Withdrawal | `0x27fe4b29de8a9ee8d19782f24051f08e76e4233f04da841e951680ff1b626326` | `MAJORITY_AGREE` |
-| Operator EOA Withdrawal | `0x409cd6f2082316500c991c611e542c77ee1d92030141332f9c93362fbda25aea` | `MAJORITY_AGREE` |
+## Live Multi-Signer Studionet Transactions
 
----
+- **Sponsor EOA**: `0x154a452b0755EE812014C1405B15D905BA06f9c7`
+- **Operator EOA**: `0x4D40676Aeb9498aB178272E20D149114e9FfE96F`
 
-## State Machine Overview
-
-| State | Permitted Caller | Method | Next State | Custody Effect |
+| Step | Method | Sender | Tx Hash | Result |
 | :--- | :--- | :--- | :--- | :--- |
-| Any | Any Sponsor | `fund_epoch_reward_pool_payable` | Epoch `OPEN` (or refund) | Value locked in reward pool; invalid/duplicate credited to caller refund. |
-| Any | Node Operator | `register_depin_node_payable` | Node `ACTIVE` (or refund) | Node bond locked; excess/invalid credited to caller refund. |
-| Epoch `OPEN` (`now <= end`) | Node Operator | `enroll_node_in_epoch` | Node locked | Binds node obligation to epoch; rejects late nodes. |
-| Epoch `OPEN` (`end <= now <= deadline`) | Any Caller | `verify_node_telemetry_epoch` | Record settled | Rejects late nodes and stale telemetry; settles reward or slash. |
-| Epoch `OPEN` (settled or past deadline) | Any Caller | `finalize_epoch` | Epoch `FINALIZED` | Unallocated pool credited to sponsor; blocks future verification/slashing. |
-| Epoch `OPEN` (`now > deadline`) | Original Sponsor | `claim_expired_epoch_refund` | Epoch `REFUNDED` | 100% unallocated pool credited to sponsor; blocks future verification/slashing. |
-| Node `ACTIVE` (obligations cleared) | Node Operator | `deregister_depin_node` | Node `EXITED` | Remaining bond credited to operator refund exact-once. |
-| Refund > 0 | Entitled Account | `withdraw_refundable_balance` | Balance = 0 | Native GEN sent to caller EOA. |
+| 0 | Deploy (`min_node_bond_wei=1000`) | Sponsor | `0x1e2933c905aacb7e7656730bb099e10d7af04ee4965b730d983da51cfe0e991f` | `FINALIZED` / `MAJORITY_AGREE` |
+| 1 | `register_depin_node_payable` | Operator | `0x63e37f24a64b3c0a2cb9c35d79e989e32547044386aed69de52add0d62c23a80` | `FINALIZED` / `MAJORITY_AGREE` |
+| 2 | `fund_epoch_reward_pool_payable` | Sponsor | `0x9eedd90e78cd90394113660b38279cb75b519eca64e0160ac4ff6ef710b59026` | `FINALIZED` / `MAJORITY_AGREE` |
+| 3 | `enroll_node_in_epoch` | Operator | `0x55da42df25de4a4553e93891849447135ff9d3f01aefbf48fb1f11593bb5c3c0` | `FINALIZED` / `MAJORITY_AGREE` |
+| 4 | `request_node_exit` | Operator | `0xf9b7b028c86a4b08b614213cc89e671bcfff99d616291261061720cf012f869a` | `FINALIZED` / `MAJORITY_AGREE` |
+| 5 | `deregister_depin_node` (premature block) | Operator | `0xf4c73e8c0a88b24119d601268e0614394be6c59f53bad3fa2b89a9e6df8ae8d1` | `FINALIZED` / `ERROR` (bond kept locked) |
+| 6 | `verify_node_telemetry_epoch` | Sponsor | `0xd9dffc51d056a21dbdc7c154acd6deb9c0b1075b722222e95fb3778f5be84ee2` | `FINALIZED` / `MAJORITY_AGREE` |
+| 7 | `finalize_epoch` | Sponsor | `0xcec658a77aa4f1c2aca5fb2c0634be751c2fb2e87d449c8e026af5c6dd7e279d` | `FINALIZED` / `MAJORITY_AGREE` |
+| 8 | `deregister_depin_node` (post-settle) | Operator | `0x80e00a54ab8decf5436eb6c533d0bd2780894c0dd76c2d44704da5b9127ab3d6` | `FINALIZED` / `MAJORITY_AGREE` |
+| 9 | `claim_refundable_balance` (`26000` wei) | Operator | `0xb0b115ed804755a1810333e1a10c9ebcf26a7f86c5a6835e074ef74cc45b2db4` | `FINALIZED` / `MAJORITY_AGREE` |
+| 10 | `fund_epoch_reward_pool_payable` (soft-fail) | Sponsor | `0xd3213e0e4600eae4d4d6372f0ea58b635b3d81c39cdae3173f2c5474c97305f9` | `FINALIZED` / `MAJORITY_AGREE` |
+| 11 | `claim_refundable_balance` (`45000` wei) | Sponsor | `0x7303d9310bb1867113704dd26371a9d5fd65876c442d8b7fd38fbff280b3fa43` | `FINALIZED` / `MAJORITY_AGREE` |
 
----
+Final readback from `get_custody_accounting_summary()` verified `native_custody_balance == 0`, `domain_a_residue_wei == 0`, `domain_b_residue_wei == 0`, `residue_wei == 0`, and `invariant_holds == True`. Full evidence: [deployment.md](docs/deployment.md) and [adversarial-review.md](docs/adversarial-review.md).
 
-## Testing and Verification
+## Verification Gates
 
-- **Direct Mode Unit Tests**: 81 comprehensive tests in `tests/test_depin_coverage_verifier_direct.py`.
-- **Test Results**: 81 passed (100% pass rate on `genlayer-test==0.29.2`).
-- **Linter Status**: `genvm-lint check contracts/depin_coverage_verifier.py` passed with 0 errors and 0 warnings.
-
-### Running Tests Locally
-```bash
-python3 -m pytest tests/ -v
-```
-
-### Running Linter
-```bash
-genvm-lint check contracts/depin_coverage_verifier.py
-```
+- **GenVM Linter**: `genvm-lint check contracts/depin_coverage_verifier.py` (`Validation passed`, `Methods: 23 (10 view, 13 write)`).
+- **Direct Mode Test Suite**: `90` tests in `tests/test_depin_coverage_verifier_direct.py` (`90 passed`).

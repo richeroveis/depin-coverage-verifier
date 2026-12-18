@@ -15,8 +15,9 @@ def run_lifecycle():
     sponsor_key = env["GENLAYER_PRIVATE_KEY"]
     sponsor_account = genlayer_py.create_account(sponsor_key)
 
-    # Deterministic secondary signer for operator
-    operator_account = Account.from_key("0x4f3edf983ac636a65a842ce7c78d9aa706d3b113bce9c46f30d7d21715b23b1d")
+    # Load secondary signer from .env if configured, otherwise generate an ephemeral operator EOA
+    op_key = env.get("OPERATOR_PRIVATE_KEY")
+    operator_account = Account.from_key(op_key) if op_key else Account.create()
 
     client = genlayer_py.create_client(chain=genlayer_py.studionet, account=sponsor_account)
 

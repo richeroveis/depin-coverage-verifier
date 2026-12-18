@@ -1,68 +1,68 @@
-# Adversarial Security Review: DePIN Coverage Verifier (v2)
+# Adversarial Security Review: DePIN Coverage Verifier (GenVM v0.4)
 
-## 1. State Machine Table
+## 1. Scope and Remediation Summary
 
-The contract manages epoch reward pools, staked DePIN hardware node lifecycles, and verification settlement records across three non-overlapping epoch phases: Coverage Window `[start_time_ts, end_time_ts]`, Defined Verification Period `(end_time_ts, verification_deadline_ts]`, and Sponsor Refund Window `(verification_deadline_ts, +inf)`.
+This review audits `DePINCoverageVerifier` (`contracts/depin_coverage_verifier.py`) deployed on GenLayer Studionet (`0x724D6F91E17c7fb5F6Fd41F1B3225916928beb9a`) under the GenVM v0.4 SDK (`py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0`).
 
-| Status / Entity | Permitted Caller | Method | Next Status | Financial Impact |
+All four Steward defect categories are remediated with deterministic custody conservation:
+1. **Two-Phase Operator-Authorized Exit Lock**: `request_node_exit` prevents enrollment into future epochs while locking `bond_wei` until every obligated epoch and open challenge reaches a terminal state; `deregister_depin_node` shares `_exit_state` with `get_node_exit_eligibility` and releases remaining bond once.
+2. **Strict Window Boundaries and Late-Node Rejection**: Epoch `[start_ts, end_ts]` and verification `(end_ts, dl_ts]` boundaries derive strictly from `gl.message.raw.get("datetime")` with no `advance_clock` or `_deterministic` backdoors; late nodes (`registered_at_ts > end_ts` or `now_ts > end_ts`) revert with `NODE_REGISTERED_AFTER_EPOCH_WINDOW`.
+3. **Domain A / Domain B Custody Separation and Soft-Fail Refunds**: Coverage reward vault balances (`domain_a_vault_balance`) and native GEN collateral/refundable balances (`domain_b_custody_balance`) obey exact zero-residue equations; payable rejections credit 100% of `gl.message.value` to `refunds[sender]`; `IEoaRecipient.emit_transfer` failure restores balances cleanly.
+4. **Consensus-Bound Fail-Closed Telemetry Evaluation**: `_evaluate_telemetry_nondet` runs strictly at module scope with zero `self.*` reads inside `gl.nondet`, sanitizes untrusted text, fails closed (`EVIDENCE_UNAVAILABLE_FAIL_CLOSED` or `STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED`) without slashing or paying rewards when evidence is missing/short/stale, quantizes onto a 250-bps discrete grid, and preserves zero slash whenever `observed_uptime_bps >= target_uptime_bps`.
+
+## 2. State Machine Table
+
+| Entity / Current State | Permitted Caller | Method | Next State | Custody and Obligation Effect |
 | :--- | :--- | :--- | :--- | :--- |
-| Any | Any Sponsor / Funder | `fund_epoch_reward_pool_payable` | Epoch `OPEN` (or soft-fail credit) | Pool credited by `msg.value` if valid; duplicate or out-of-bounds duration/window credited 100% to `refundable_balances[caller]`. |
-| Any | Node Operator | `register_depin_node_payable` | Node `ACTIVE` (or soft-fail credit) | Node bond locked (`min_node_bond_wei`); excess or invalid parameters credited to `refundable_balances[caller]`. |
-| Epoch `OPEN` (`now <= end_time_ts`) | Node Operator | `enroll_node_in_epoch` | Node locked to `epoch_id` | Prevents node exit until epoch obligation settles, finalizes, or refunds. Rejects nodes registered after `end_time_ts`. |
-| Epoch `OPEN` (`end_time_ts <= now <= verification_deadline_ts`) | Any Caller (Keeper/Sponsor/Operator) | `verify_node_telemetry_epoch` | Record settled; node unlocked | Rejects late nodes (`NODE_REGISTERED_AFTER_EPOCH_WINDOW`), rejects stale/out-of-window telemetry (`STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED`), settles reward or slash with 0-wei drift. |
-| Epoch `OPEN` (all enrolled settled or `now > verification_deadline_ts`) | Any Caller | `finalize_epoch` | Epoch `FINALIZED` (terminal) | Unallocated pool credited to `refundable_balances[sponsor]`; locks out all future verification/slashing. |
-| Epoch `OPEN` (`now > verification_deadline_ts`) | Original Sponsor | `claim_expired_epoch_refund` | Epoch `REFUNDED` (terminal) | 100% remaining unallocated pool credited to `refundable_balances[sponsor]`; locks out all future verification/slashing. |
-| Node `ACTIVE` (no `OPEN` unsettled obligation) | Node Operator | `deregister_depin_node` | Node `EXITED` (terminal) | Exact-once release of remaining `staked_bond_wei` into `refundable_balances[operator]`; accumulates via `+=`. |
-| Any with balance > 0 | Entitled Account | `withdraw_refundable_balance` | Balance = 0 | Native GEN sent via `IEoaRecipient.emit_transfer`; balance restored intact if external call fails. |
+| Any | Any Sponsor | `fund_epoch_reward_pool_payable` | Epoch `OPEN` (or soft-fail credit) | Valid value enters Domain A (`pool_a_wei`); invalid/duplicate credited 100% to `refunds[sender]` in Domain B. |
+| Any | Node Operator | `register_depin_node_payable` | Node `ACTIVE` (or soft-fail credit) | `min_bond` locked in `node_bonds_wei`; excess or invalid input credited 100% to `refunds[sender]`. |
+| Node `ACTIVE`, Epoch `OPEN` (`now <= end_ts`, `reg_ts <= end_ts`) | Node Operator (`not exit_req`) | `enroll_node_in_epoch` | Node enrolled and obligated | Appends epoch obligation; blocks `deregister_depin_node` until epoch leaves `OPEN`. |
+| Node enrolled, Epoch `OPEN` (`end_ts < now <= dl_ts`) | Any Caller | `verify_node_telemetry_epoch` | Verification record stored | Moves earned reward from `pool_a_wei` to `res_a_wei`, or slashes non-compliant bond into `pool_a_wei`; 0 slash on fail-closed/stale/compliant. |
+| Record exists, Epoch `OPEN` (`now <= dl_ts`) | Any Challenger | `challenge_verification_payable` | Challenge `OPEN` (or soft-fail credit) | Locks `min_ch_bond` in `chall_bonds_wei`; increments `open_challenge_count`. |
+| Challenge `OPEN` | Any Caller | `resolve_challenge` | Challenge `UPHELD` or `REJECTED` | Upheld claws back `pending_reward` to pool and refunds challenger; rejected forfeits challenger bond to `pool_a_wei`. |
+| Epoch `OPEN` (all settled or `now > dl_ts`, no pending challenge lock) | Any Caller | `finalize_epoch` | Epoch `FINALIZED` (terminal) | Releases reserved rewards and refunds unallocated pool; expires overdue challenges back to challengers; unlocks operator exit. |
+| Epoch `OPEN` (`now > dl_ts`, no pending challenge lock) | Original Sponsor | `claim_expired_epoch_refund` | Epoch `REFUNDED` (terminal) | Settles/clears obligations, moves remaining `pool_wei` to `refunds[sponsor]`, unlocks operator exit, permanently blocks future verify/slash. |
+| Node `ACTIVE` | Node Operator | `request_node_exit` | `exit_req = True` | Blocks enrollment in new epochs while keeping `bond_wei` locked until obligations clear. |
+| Node `ACTIVE`, 0 open obligated epochs, 0 open challenges | Node Operator | `deregister_depin_node` | Node `EXITED` (terminal) | Moves exact remaining `bond_wei` to `refunds[operator]`; subsequent exit reverts. |
+| `refunds[caller] > 0` | Entitled Account | `claim_refundable_balance` / `withdraw_refund` / `withdraw_refundable_balance` | `refunds[caller] = 0` | Transfers native GEN via `IEoaRecipient.emit_transfer(value=amt)`; restores all Domain B balances on failure. |
 
-## 2. Liveness and Stuck Fund Analysis
+## 3. Liveness and Stuck Fund Analysis
 
-For every state in which native GEN is held in contract custody, deterministic unlock pathways exist:
-
-1. **Sponsor Reward Pools**:
-   - During `[end_time_ts, verification_deadline_ts]`, keepers/operators verify telemetry and settle rewards.
-   - Once all enrolled nodes are settled or `now > verification_deadline_ts`, `finalize_epoch(epoch_id)` returns any unallocated remainder to `refundable_balances[sponsor]`.
-   - Strictly after `verification_deadline_ts` (`now > verification_deadline_ts`), `claim_expired_epoch_refund(epoch_id)` returns 100% of remaining pool funds to `refundable_balances[sponsor]` and marks the epoch `REFUNDED`.
-2. **Operator Staked Bonds**:
-   - Nodes enrolled in an `OPEN` epoch cannot exit until their verification obligation settles or the epoch transitions to `FINALIZED` or `REFUNDED`.
-   - Once obligations clear, the operator calls `deregister_depin_node(node_id)` to release 100% of remaining `staked_bond_wei` (after any settled slashes) into `refundable_balances[operator]`.
-   - Exiting an already-exited node strictly reverts, guaranteeing exact-once bond release.
-3. **Refundable Balances**:
-   - Entitled accounts withdraw via `withdraw_refundable_balance()` using `@gl.evm.contract_interface` `IEoaRecipient.emit_transfer`.
-   - If the external transfer fails, `refundable_balances[sender]`, `total_refundable_balances`, and `native_custody_balance` are restored atomically.
-
-## 3. Race Conditions Between Competing Transitions
-
-1. **Verification vs Sponsor Refund Boundary**:
-   - `verify_node_telemetry_epoch`: Permitted only when `epoch.status == "OPEN"` and `end_time_ts <= now <= verification_deadline_ts`.
-   - `claim_expired_epoch_refund`: Permitted only when `epoch.status == "OPEN"` and `now > verification_deadline_ts`.
-   - The defined verification period creates a strictly non-overlapping window before refunds open.
-   - Once `claim_expired_epoch_refund` or `finalize_epoch` executes, `epoch.status` becomes terminal (`REFUNDED` or `FINALIZED`), causing any subsequent verification or slashing attempt to revert cleanly.
-2. **Late-Node Registration vs Epoch Verification**:
-   - `register_depin_node_payable` records `registered_at_ts = now_ts`.
-   - Both `enroll_node_in_epoch` and `verify_node_telemetry_epoch` strictly revert with `NODE_REGISTERED_AFTER_EPOCH_WINDOW` if `node.registered_at_ts > epoch.end_time_ts`.
-3. **Epoch-Bound Telemetry & Anti-Staleness**:
-   - Inside `gl.nondet`, validators extract `telemetry_timestamp_epoch` (`telemetry_timestamp_epoch` or `timestamp`) directly from the fetched payload without defaulting missing timestamps.
-   - Any missing, unparseable, stale (`< start_time_ts`), out-of-window (`> end_time_ts`), or future-forged (`> now_ts + 300`) timestamp fails closed as `STALE_OR_OUT_OF_WINDOW_FAIL_CLOSED` with 0 reward and 0 slash.
+Every wei held in custody has a bounded unlock path without privileged admin sweeps:
+- **Epoch Reward Pools (Domain A)**: If nodes are verified, `finalize_epoch` releases earned rewards to operators and unallocated remainder to the sponsor. If verifications never occur before `dl_ts`, `claim_expired_epoch_refund` lets the sponsor reclaim 100% of remaining funds once `now_ts > dl_ts` (and after `ch_dl_ts` if a challenge was unresolved).
+- **Operator Staked Bonds (Domain B)**: Operators cannot become trapped by unverified epochs because after `dl_ts` any caller can invoke `finalize_epoch(epoch_id)` to transition the epoch out of `OPEN` and clear node obligations, enabling `deregister_depin_node(node_id)`.
+- **Challenge Bonds (Domain B)**: Resolved challenges either refund challenger bond (`UPHELD`) or transfer it to `pool_a_wei` (`REJECTED`). Unresolved challenges at epoch finalization/expiry are marked `EXPIRED_REFUNDED` and returned 100% to `ch.challenger`.
+- **Refundable Balances (Domain B)**: Withdrawable at any time via `claim_refundable_balance()` with full rollback if the external `emit_transfer` reverts.
 
 ## 4. Accounting Invariants
 
-The contract enforces the exact native GEN conservation invariant:
-```
-native_custody_balance == active_node_bonds + sponsor_reward_pool + total_refundable_balances
-```
-- `residue_wei == 0` holds across every transition (funding, registration, surplus refund, verification reward, bond slash, epoch finalization, epoch refund, operator exit, and EOA withdrawal).
+Both domains and total contract custody satisfy:
+- `domain_a_vault_balance == domain_a_unallocated_pools + domain_a_reserved_rewards` (`domain_a_residue_wei == 0`)
+- `domain_b_custody_balance == active_node_bonds + active_challenge_bonds + total_refundable_balances` (`domain_b_residue_wei == 0`)
+- `native_custody_balance == domain_a_vault_balance + domain_b_custody_balance` (`residue_wei == 0`)
 
-## 5. Review Findings
+No native GEN transfer bypasses custody updates, and no balance is ever cleared without an equal debit/credit transfer or verified `IEoaRecipient.emit_transfer`.
 
-| ID | Category | Description | Status | Verification Reference |
+## 5. Input Validation and Consensus Safety
+
+- **Constructor**: Requires `min_node_bond_wei > 0`.
+- **Time Windows**: Epoch duration clamped to `[60, 2592000]` seconds; verification window clamped to `[600, 604800]` seconds; future telemetry timestamp drift capped at `300` seconds.
+- **Endpoints & Strings**: Telemetry URL must start with `https://` (`<= 256` chars); `hardware_id` and `region_code` are sanitized (rejecting `<`, `>`, `{`, `}`, `</`, control characters); telemetry text truncated to `6000` characters before parsing.
+- **Grid & Consensus**: `target_uptime_bps` must be a multiple of `250` in `[250, 10000]`. `_evaluate_telemetry_nondet` computes `quantized_uptime_bps`, `verdict_band`, `reward_wei`, and `slash_wei` deterministically from quantized telemetry, and `gl.eq_principle.prompt_comparative` enforces exact consensus.
+
+## 6. Review Findings
+
+All items verified via 90 direct-mode `pytest` tests and live Studionet multi-signer transactions. Zero open findings remain.
+
+| ID | Category | Finding / Requirement | Status | Verification Evidence |
 | :--- | :--- | :--- | :--- | :--- |
-| SEC-01 | Accounting | Custody invariant and 0-wei residue hold across all transitions | FIXED | `test_accounting_invariant_all_flows`, `test_zero_wei_stranded_residue` |
-| SEC-02 | Liveness | Operator-authorized exit releases remaining bond once obligations clear | FIXED | `test_exit_after_settlement_with_partial_slash_recovers_remaining_bond`, `test_exit_after_epoch_refunded_recovers_100_percent_bond` |
-| SEC-03 | Race Condition | Non-overlapping verification window before sponsor refunds; terminal lock blocks post-refund slashing | FIXED | `test_verification_vs_refund_boundary_strict_separation`, `test_post_refund_prohibits_verification_and_slashing` |
-| SEC-04 | Temporal Guard | Nodes registered after covered epoch window strictly rejected | FIXED | `test_late_node_registered_after_epoch_end_rejected_from_enroll_and_verify` |
-| SEC-05 | Consensus | Telemetry bound to covered epoch window; stale/missing/out-of-window fails closed with 0 slash | FIXED | `test_telemetry_stale_before_epoch_start_fails_closed`, `test_telemetry_after_epoch_end_out_of_window_fails_closed`, `test_telemetry_missing_timestamp_fails_closed` |
-| SEC-06 | Consensus | Discrete 250-bps grid eliminates validator float divergence | FIXED | `test_quantization_discrete_increments` |
-| SEC-07 | Safety | Zero-slash invariant when observed >= target | FIXED | `test_zero_slash_when_observed_equals_target`, `test_zero_slash_at_100_percent_uptime` |
-| SEC-08 | Reentrancy | Pull-payment with failed transfer recovery | FIXED | `test_withdraw_failure_restores_refundable_balance` |
-| SEC-09 | Soft-Fail | Non-trapping payable methods credit caller refunds | FIXED | `test_fund_epoch_duplicate_soft_fail`, `test_register_node_insufficient_bond_soft_fail` |
+| SEC-01 | Exit Lock | Two-phase operator-authorized exit blocks premature withdrawal while epoch is `OPEN` or challenge is `OPEN` | FIXED | `test_deregister_blocked_while_epoch_open`, `test_deregister_blocked_while_challenge_open`, live tx `0xf4c73e8c0a88b24119d601268e0614394be6c59f53bad3fa2b89a9e6df8ae8d1` |
+| SEC-02 | Exit Auth | Non-operator callers (including deployer/sponsor) cannot request or complete exit | FIXED | `test_non_operator_cannot_request_exit`, `test_non_operator_cannot_deregister` |
+| SEC-03 | Bond Recovery | Post-settlement / post-refund exit releases exact remaining `bond_wei` once and reverts on repeat exit | FIXED | `test_deregister_after_finalize_releases_exact_remaining_bond`, `test_second_exit_reverts` |
+| SEC-04 | Window Guard | Nodes registered or enrolling after `end_time_ts` strictly rejected (`NODE_REGISTERED_AFTER_EPOCH_WINDOW`) | FIXED | `test_late_node_registration_rejected_from_enroll`, `test_late_node_rejected_inside_verify` |
+| SEC-05 | Stale Data | Missing, stale (`< start_ts`), future-forged, or mismatched-epoch telemetry fails closed (`0` reward, `0` slash) | FIXED | `test_stale_telemetry_fails_closed`, `test_future_forged_telemetry_fails_closed`, `test_wrong_epoch_id_telemetry_fails_closed` |
+| SEC-06 | Refund Boundary | Sponsor refund blocked during `[start_ts, dl_ts]`; verify and slash strictly revert after `FINALIZED` / `REFUNDED` | FIXED | `test_sponsor_refund_blocked_before_deadline`, `test_verify_reverts_after_epoch_refunded`, `test_verify_reverts_after_epoch_finalized` |
+| SEC-07 | Domain Split | Strict Domain A vs Domain B accounting separation with `0-wei` residue across all transitions | FIXED | `test_domain_a_domain_b_separation_invariant`, `test_full_zero_residue_settlement_lifecycle`, live `invariant_holds == True` |
+| SEC-08 | Payable Soft-Fail | Invalid/insufficient/duplicate payable inputs never trap value; failed `IEoaRecipient` delivery restores claim | FIXED | `test_register_node_soft_fail_credits_full_value`, `test_withdraw_transfer_failure_preserves_balance` |
+| SEC-09 | Challenge Routing | Challenge bonds routed 100% (`UPHELD` refund, `REJECTED` forfeited to pool, expiry refunded) | FIXED | `test_challenge_upheld_claws_back_reward_and_refunds_challenger`, `test_challenge_rejected_forfeits_to_pool` |
+| SEC-10 | Nondet Safety | Zero `self.*` reads inside `_evaluate_telemetry_nondet`; untrusted text sanitized cleanly | FIXED | `test_no_self_access_inside_nondet_helper`, `test_sanitizer_strips_markup_and_control_chars_and_truncates` |
