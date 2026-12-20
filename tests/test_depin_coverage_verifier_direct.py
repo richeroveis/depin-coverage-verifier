@@ -1699,3 +1699,159 @@ def test_challenge_window_soft_fails_after_deadline_or_duplicate(direct_vm, dire
     assert r_late["success"] is False and r_late["refunded_wei"] == 500
     assert contract.get_refundable_balance(direct_charlie) == 600
     assert contract.get_custody_accounting_summary()["invariant_holds"] is True
+
+
+# =============================================================================
+# 11. Steward Remediation: Strict Missing-Field Fail-Closed Evidence Checks
+# =============================================================================
+
+def test_steward_missing_uptime_bps_fails_closed_no_slash(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    _setup_epoch_and_node(
+        direct_vm, contract, direct_bob, direct_alice,
+        "node-no-uptime", "HW-NOUP", "US-WEST", 9500, "https://telemetry.depin.io/noup",
+        pool_wei=10000, bond_wei=MIN_BOND,
+    )
+
+    direct_vm.warp(IN_VERIFY_TIME)
+    # Matching hardware, matching region, in-window timestamp, but uptime_bps omitted
+    body = json.dumps({
+        "node_hardware_id": "HW-NOUP",
+        "region_code": "US-WEST",
+        "timestamp": IN_WINDOW_TS,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/noup.*", {"status": 200, "body": body})
+
+    res = contract.verify_node_telemetry_epoch("node-no-uptime", 1)
+    assert res["source_fetch_ok"] is True
+    assert res["telemetry_in_epoch_window"] is True
+    assert res["telemetry_verified"] is False
+    assert res["evidence_verification_status"] == "EVIDENCE_UNAVAILABLE_FAIL_CLOSED"
+    assert res["coverage_band"] == "EVIDENCE_UNAVAILABLE_FAIL_CLOSED"
+    assert res["observed_uptime_bps"] == 0
+    assert res["payout_eligible"] is False
+    assert res["slash_triggered"] is False
+    assert res["pending_reward_wei"] == 0
+    assert res["reward_awarded_wei"] == 0
+    assert res["slash_applied_wei"] == 0
+
+    n = contract.get_node("node-no-uptime")
+    ep = contract.get_epoch(1)
+    assert n["staked_bond_wei"] == MIN_BOND
+    assert n["lifetime_slashed_wei"] == 0
+    assert n["status"] == "UNVERIFIED"
+    assert ep["reward_pool_wei"] == 10000
+    assert contract.get_custody_accounting_summary()["invariant_holds"] is True
+    assert contract.get_custody_accounting_summary()["residue_wei"] == 0
+
+
+@pytest.mark.parametrize("bad_uptime", [None, "", "9750", True, False, -1, 10001, 97.5])
+def test_steward_null_empty_bool_nonint_uptime_fails_closed(
+    direct_vm, direct_deploy, direct_alice, direct_bob, bad_uptime
+):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    _setup_epoch_and_node(
+        direct_vm, contract, direct_bob, direct_alice,
+        "node-bad-up", "HW-BADUP", "US-EAST", 9500, "https://telemetry.depin.io/badup",
+        pool_wei=10000, bond_wei=MIN_BOND,
+    )
+
+    direct_vm.warp(IN_VERIFY_TIME)
+    body = json.dumps({
+        "node_hardware_id": "HW-BADUP",
+        "region_code": "US-EAST",
+        "timestamp": IN_WINDOW_TS,
+        "uptime_bps": bad_uptime,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/badup.*", {"status": 200, "body": body})
+
+    res = contract.verify_node_telemetry_epoch("node-bad-up", 1)
+    assert res["telemetry_verified"] is False
+    assert res["evidence_verification_status"] == "EVIDENCE_UNAVAILABLE_FAIL_CLOSED"
+    assert res["coverage_band"] == "EVIDENCE_UNAVAILABLE_FAIL_CLOSED"
+    assert res["pending_reward_wei"] == 0
+    assert res["slash_applied_wei"] == 0
+    assert contract.get_node("node-bad-up")["staked_bond_wei"] == MIN_BOND
+    assert contract.get_epoch(1)["reward_pool_wei"] == 10000
+    assert contract.get_custody_accounting_summary()["invariant_holds"] is True
+
+
+def test_steward_control_explicit_zero_uptime_verifies_and_slashes(direct_vm, direct_deploy, direct_alice, direct_bob):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    _setup_epoch_and_node(
+        direct_vm, contract, direct_bob, direct_alice,
+        "node-zero-up", "HW-ZEROUP", "US-WEST", 9500, "https://telemetry.depin.io/zeroup",
+        pool_wei=10000, bond_wei=MIN_BOND,
+    )
+
+    direct_vm.warp(IN_VERIFY_TIME)
+    body = json.dumps({
+        "node_hardware_id": "HW-ZEROUP",
+        "region_code": "US-WEST",
+        "timestamp": IN_WINDOW_TS,
+        "uptime_bps": 0,
+    })
+    direct_vm.mock_web(r".*telemetry\.depin\.io/zeroup.*", {"status": 200, "body": body})
+
+    res = contract.verify_node_telemetry_epoch("node-zero-up", 1)
+    assert res["telemetry_verified"] is True
+    assert res["evidence_verification_status"] == "VERIFIED"
+    assert res["observed_uptime_bps"] == 0
+    assert res["coverage_band"] == "OFFLINE_SPOOF_SLASH"
+    assert res["slash_triggered"] is True
+    assert res["slash_applied_wei"] == 200
+    assert contract.get_node("node-zero-up")["staked_bond_wei"] == 800
+    assert contract.get_epoch(1)["reward_pool_wei"] == 10200
+    assert contract.get_custody_accounting_summary()["invariant_holds"] is True
+
+
+@pytest.mark.parametrize("payload", [
+    {"region_code": "US", "uptime_bps": 9850, "timestamp": IN_WINDOW_TS},
+    {"node_hardware_id": None, "region_code": "US", "uptime_bps": 9850, "timestamp": IN_WINDOW_TS},
+    {"node_hardware_id": "", "region_code": "US", "uptime_bps": 9850, "timestamp": IN_WINDOW_TS},
+    {"node_hardware_id": "HW-ID", "uptime_bps": 9850, "timestamp": IN_WINDOW_TS},
+    {"node_hardware_id": "HW-ID", "region_code": None, "uptime_bps": 9850, "timestamp": IN_WINDOW_TS},
+    {"node_hardware_id": "HW-ID", "region_code": 123, "uptime_bps": 9850, "timestamp": IN_WINDOW_TS},
+])
+def test_missing_or_null_hardware_or_region_fails_closed_no_spoof_slash(
+    direct_vm, direct_deploy, direct_alice, direct_bob, payload
+):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    _setup_epoch_and_node(
+        direct_vm, contract, direct_bob, direct_alice,
+        "node-noid", "HW-ID", "US", 9500, "https://telemetry.depin.io/noid",
+        pool_wei=10000, bond_wei=MIN_BOND,
+    )
+
+    direct_vm.warp(IN_VERIFY_TIME)
+    direct_vm.mock_web(r".*telemetry\.depin\.io/noid.*", {"status": 200, "body": json.dumps(payload)})
+
+    res = contract.verify_node_telemetry_epoch("node-noid", 1)
+    assert res["telemetry_verified"] is False
+    assert res["evidence_verification_status"] == "EVIDENCE_UNAVAILABLE_FAIL_CLOSED"
+    assert res["coverage_band"] == "EVIDENCE_UNAVAILABLE_FAIL_CLOSED"
+    assert res["slash_applied_wei"] == 0
+    assert res["pending_reward_wei"] == 0
+    assert contract.get_node("node-noid")["staked_bond_wei"] == MIN_BOND
+    assert contract.get_custody_accounting_summary()["invariant_holds"] is True
+
+
+def test_missing_verdict_key_from_consensus_fails_closed(direct_vm, direct_deploy, direct_alice):
+    contract = direct_deploy(CONTRACT_PATH, MIN_BOND)
+    real_inst = object.__getattribute__(contract, "_instance")
+    mod = __import__(real_inst.__class__.__module__, fromlist=["_safe_verdict"])
+    sv = mod._safe_verdict
+    bad = sv({"source_fetch_ok": True, "verified": True})
+    assert bad["verified"] is False
+    assert bad["reward_wei"] == 0
+    assert bad["slash_wei"] == 0
+    assert bad["evidence_verification_status"] == "EVIDENCE_UNAVAILABLE_FAIL_CLOSED"
+    bad_none = sv({
+        "source_fetch_ok": True, "telemetry_timestamp_epoch": None, "telemetry_in_epoch_window": True,
+        "evidence_verification_status": "VERIFIED", "verified": True, "quantized_uptime_bps": 9750,
+        "verdict_band": "OPTIMAL_RELAY_BONUS", "payout_eligible": True, "slash_triggered": False,
+        "reward_wei": 100, "slash_wei": 0,
+    })
+    assert bad_none["verified"] is False
+    assert bad_none["reward_wei"] == 0
+    assert bad_none["slash_wei"] == 0

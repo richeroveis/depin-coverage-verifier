@@ -79,6 +79,27 @@ def _compute_node_state(
     return (B_SLSH, S_SLSH, 0, min(bond_wei, (bond_wei * 20) // 100))
 
 
+def _fail_verdict(f_ok: bool, ts: int, in_w: bool, ev: str, bnd_s: str) -> dict:
+    return {
+        "source_fetch_ok": f_ok, "telemetry_timestamp_epoch": ts, "telemetry_in_epoch_window": in_w,
+        "evidence_verification_status": ev, "verified": False, "quantized_uptime_bps": 0,
+        "verdict_band": bnd_s, "payout_eligible": False, "slash_triggered": False, "reward_wei": 0, "slash_wei": 0,
+    }
+
+
+_VERDICT_KEYS = (
+    "source_fetch_ok", "telemetry_timestamp_epoch", "telemetry_in_epoch_window",
+    "evidence_verification_status", "verified", "quantized_uptime_bps",
+    "verdict_band", "payout_eligible", "slash_triggered", "reward_wei", "slash_wei",
+)
+
+
+def _safe_verdict(v) -> dict:
+    if not isinstance(v, dict) or any(k not in v or v[k] is None for k in _VERDICT_KEYS):
+        return _fail_verdict(False, 0, False, EV_UNAV, B_FAIL)
+    return v
+
+
 def _evaluate_telemetry_nondet(
     url: str, ep_id: int, ep_s: int, ep_e: int, now_l: int, tgt: int, bnd: int, hw: str, reg: str, share: int
 ) -> dict:
@@ -97,34 +118,54 @@ def _evaluate_telemetry_nondet(
     except Exception:
         raw = None
     if not raw or len(raw) < MIN_BODY:
-        return _v(False, 0, False, EV_UNAV, False, 0, B_FAIL, 0, 0)
+        return _fail_verdict(False, 0, False, EV_UNAV, B_FAIL)
     bounded = raw[:MAX_TXT]
     try:
         i0, i1 = bounded.find("{"), bounded.rfind("}")
         if i0 == -1 or i1 == -1:
-            return _v(False, 0, False, EV_UNAV, False, 0, B_FAIL, 0, 0)
+            return _fail_verdict(False, 0, False, EV_UNAV, B_FAIL)
         p = json.loads(bounded[i0 : i1 + 1])
-        ts_raw = p.get("telemetry_timestamp_epoch", p.get("timestamp"))
-        if ts_raw is None or isinstance(ts_raw, bool):
-            return _v(True, 0, False, EV_STALE, False, 0, B_STALE, 0, 0)
-        t_ts = int(ts_raw)
+        if not isinstance(p, dict):
+            return _fail_verdict(False, 0, False, EV_UNAV, B_FAIL)
+
+        if "telemetry_timestamp_epoch" in p:
+            ts_raw = p["telemetry_timestamp_epoch"]
+        elif "timestamp" in p:
+            ts_raw = p["timestamp"]
+        else:
+            ts_raw = None
+        if not isinstance(ts_raw, int) or isinstance(ts_raw, bool):
+            return _fail_verdict(True, 0, False, EV_STALE, B_STALE)
+        t_ts = ts_raw
         ep_r = p.get("epoch_id")
-        ep_ok = ep_r is None or (not isinstance(ep_r, bool) and int(ep_r) == ep_id)
+        if ep_r is not None and (isinstance(ep_r, bool) or not isinstance(ep_r, int)):
+            return _fail_verdict(False, 0, False, EV_UNAV, B_FAIL)
+        ep_ok = ep_r is None or ep_r == ep_id
         if not (ep_ok and ep_s <= t_ts <= ep_e and t_ts <= (now_l + MAX_DRIFT)):
-            return _v(True, t_ts, False, EV_STALE, False, 0, B_STALE, 0, 0)
-        p_hw = _sanitize_untrusted_text(str(p.get("node_hardware_id", "")), 128)
-        p_reg = _sanitize_untrusted_text(str(p.get("region_code", "")), 64)
-        u_raw = p.get("uptime_bps", 0)
-        if u_raw is None or isinstance(u_raw, bool):
-            return _v(False, 0, False, EV_UNAV, False, 0, B_FAIL, 0, 0)
+            return _fail_verdict(True, t_ts, False, EV_STALE, B_STALE)
+
+        hw_raw, reg_raw = p.get("node_hardware_id"), p.get("region_code")
+        if not isinstance(hw_raw, str) or not isinstance(reg_raw, str):
+            return _fail_verdict(True, t_ts, True, EV_UNAV, B_FAIL)
+        p_hw = _sanitize_untrusted_text(hw_raw, 128)
+        p_reg = _sanitize_untrusted_text(reg_raw, 64)
+        if not p_hw or not p_reg:
+            return _fail_verdict(True, t_ts, True, EV_UNAV, B_FAIL)
+
+        if "uptime_bps" not in p:
+            return _fail_verdict(True, t_ts, True, EV_UNAV, B_FAIL)
+        u_raw = p["uptime_bps"]
+        if not isinstance(u_raw, int) or isinstance(u_raw, bool) or u_raw < 0 or u_raw > MAX_BPS:
+            return _fail_verdict(True, t_ts, True, EV_UNAV, B_FAIL)
+
         if p_hw != hw or p_reg != reg:
             b, _, r, s = _compute_node_state(0, tgt, True, True, bnd, share)
             return _v(True, t_ts, True, EV_SPOOF, True, 0, b, r, s)
-        q = _quantize_uptime_bps(int(u_raw))
+        q = _quantize_uptime_bps(u_raw)
         b, _, r, s = _compute_node_state(q, tgt, True, True, bnd, share)
         return _v(True, t_ts, True, EV_OK, True, q, b, r, s)
     except Exception:
-        return _v(False, 0, False, EV_UNAV, False, 0, B_FAIL, 0, 0)
+        return _fail_verdict(False, 0, False, EV_UNAV, B_FAIL)
 
 
 @gl.storage.allow
@@ -603,12 +644,12 @@ class DePINCoverageVerifier(gl.contract.Contract):
         if now_ts > int(ep.dl_ts):
             raise gl.vm.UserError("Verification period expired")
 
-        v = self._eval(n, ep, epoch_id, now_ts, int(ep.pool_wei))
+        v = _safe_verdict(self._eval(n, ep, epoch_id, now_ts, int(ep.pool_wei)))
         f_ok, ts_ep, in_win = bool(v["source_fetch_ok"]), int(v["telemetry_timestamp_epoch"]), bool(v["telemetry_in_epoch_window"])
         ev_st, ver, obs_bps, band = str(v["evidence_verification_status"]), bool(v["verified"]), int(v["quantized_uptime_bps"]), str(v["verdict_band"])
         rew, slsh = int(v["reward_wei"]), int(v["slash_wei"])
-        if not f_ok or not in_win or not ver:
-            ver, rew, slsh = False, 0, 0
+        if not f_ok or not in_win or not ver or ev_st in (EV_UNAV, EV_STALE):
+            ver, obs_bps, rew, slsh = False, 0, 0, 0
         else:
             if not bool(v["payout_eligible"]):
                 rew = 0
@@ -682,10 +723,11 @@ class DePINCoverageVerifier(gl.contract.Contract):
         if ch.status != CH_OPEN:
             raise gl.vm.UserError("Challenge already resolved")
         ep, n, vr = self.epochs[epoch_id], self.nodes[node_id], self.v_recs[rk]
-        re = self._eval(n, ep, epoch_id, self._now(), int(ep.pool_wei) + int(vr.pend_rew))
+        re = _safe_verdict(self._eval(n, ep, epoch_id, self._now(), int(ep.pool_wei) + int(vr.pend_rew)))
         re_b, re_bps = str(re["verdict_band"]), int(re["quantized_uptime_bps"])
-        re_sl = int(re["slash_wei"]) if bool(re["telemetry_in_epoch_window"]) and bool(re["verified"]) else 0
-        upheld = (int(vr.pend_rew) > 0 and not bool(re["payout_eligible"])) or (re_b == B_SLSH and int(vr.sl_app) == 0)
+        re_ok = bool(re["source_fetch_ok"]) and bool(re["telemetry_in_epoch_window"]) and bool(re["verified"]) and str(re["evidence_verification_status"]) not in (EV_UNAV, EV_STALE)
+        re_sl = int(re["slash_wei"]) if re_ok else 0
+        upheld = (int(vr.pend_rew) > 0 and not (re_ok and bool(re["payout_eligible"]))) or (re_ok and re_b == B_SLSH and int(vr.sl_app) == 0)
         cb = ch.bond_wei
         ch.bond_wei = u256(0)
         self.chall_bonds_wei -= cb
